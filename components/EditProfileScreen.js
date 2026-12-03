@@ -17,8 +17,14 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as ImagePicker from 'expo-image-picker';
 import { File } from 'expo-file-system';
 import { supabase } from '../lib/supabase';
+import { RADIUS, SHADOW } from '../lib/theme';
+import { useTheme, useThemedStyles } from '../lib/settings';
+import { useT } from '../lib/i18n';
 
 export default function EditProfileScreen({ profile, email, onClose, onSaved }) {
+  const T = useTheme();
+  const t = useT();
+  const styles = useThemedStyles(makeStyles);
   const insets = useSafeAreaInsets();
 
   const [fullName, setFullName] = useState(profile?.full_name || '');
@@ -35,7 +41,7 @@ export default function EditProfileScreen({ profile, email, onClose, onSaved }) 
   async function handleChangeAvatar() {
     const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (!permission.granted) {
-      Alert.alert('Izin dibutuhkan', 'Aplikasi butuh akses galeri untuk memilih foto.');
+      Alert.alert(t('profile.permTitle'), t('profile.permMsg'));
       return;
     }
 
@@ -65,7 +71,7 @@ export default function EditProfileScreen({ profile, email, onClose, onSaved }) 
       const { data: publicUrlData } = supabase.storage.from('note-media').getPublicUrl(path);
       setAvatarUrl(publicUrlData.publicUrl);
     } catch (e) {
-      Alert.alert('Gagal', 'Tidak bisa mengunggah foto. ' + (e?.message || ''));
+      Alert.alert(t('common.failed'), t('profile.uploadFailed') + (e?.message || ''));
     } finally {
       setUploadingAvatar(false);
     }
@@ -73,11 +79,11 @@ export default function EditProfileScreen({ profile, email, onClose, onSaved }) 
 
   async function handleSave() {
     if (!fullName.trim()) {
-      Alert.alert('Gagal', 'Nama lengkap tidak boleh kosong.');
+      Alert.alert(t('common.failed'), t('profile.nameEmpty'));
       return;
     }
     if (!username.trim()) {
-      Alert.alert('Gagal', 'Nama pengguna tidak boleh kosong.');
+      Alert.alert(t('common.failed'), t('profile.usernameEmpty'));
       return;
     }
 
@@ -99,9 +105,9 @@ export default function EditProfileScreen({ profile, email, onClose, onSaved }) 
 
     if (error) {
       if (error.code === '23505') {
-        Alert.alert('Gagal', 'Nama pengguna sudah dipakai orang lain.');
+        Alert.alert(t('common.failed'), t('profile.usernameTaken'));
       } else {
-        Alert.alert('Gagal', 'Tidak bisa menyimpan perubahan.');
+        Alert.alert(t('common.failed'), t('profile.saveFailed'));
       }
       return;
     }
@@ -114,12 +120,10 @@ export default function EditProfileScreen({ profile, email, onClose, onSaved }) 
       <View style={[styles.screen, { paddingTop: insets.top }]}>
         <View style={styles.header}>
           <TouchableOpacity onPress={onClose} activeOpacity={0.7} style={styles.iconButton}>
-            <Ionicons name="arrow-back" size={20} color="#3A2E5C" />
+            <Ionicons name="arrow-back" size={24} color={T.textPrimary} />
           </TouchableOpacity>
-          <Text style={styles.headerTitle}>Edit Profil</Text>
-          <View style={styles.headerAvatarBadge}>
-            <Ionicons name="person" size={16} color="#fff" />
-          </View>
+          <Text style={styles.headerTitle}>{t('profile.title')}</Text>
+          <View style={{ width: 40 }} />
         </View>
 
         <ScrollView
@@ -149,29 +153,29 @@ export default function EditProfileScreen({ profile, email, onClose, onSaved }) 
               </TouchableOpacity>
             </View>
             <TouchableOpacity onPress={handleChangeAvatar} disabled={uploadingAvatar}>
-              <Text style={styles.changePhotoText}>Ubah Foto Profil</Text>
+              <Text style={styles.changePhotoText}>{t('profile.changePhoto')}</Text>
             </TouchableOpacity>
           </View>
 
           <View style={styles.card}>
             <View style={styles.sectionHeader}>
-              <Ionicons name="person-outline" size={16} color="#8B6FD1" />
-              <Text style={styles.sectionTitle}>Informasi Pribadi</Text>
+              <Ionicons name="person-outline" size={18} color={T.primary} />
+              <Text style={styles.sectionTitle}>{t('profile.personal')}</Text>
             </View>
 
-            <Text style={styles.label}>Nama Lengkap</Text>
+            <Text style={styles.label}>{t('profile.fullName')}</Text>
             <View style={styles.inputRow}>
               <TextInput
                 style={styles.inputFlex}
                 value={fullName}
                 onChangeText={setFullName}
-                placeholder="Nama lengkap"
-                placeholderTextColor="#B3A6D9"
+                placeholder={t('profile.fullNamePh')}
+                placeholderTextColor={T.textMuted}
               />
-              <Ionicons name="pencil-outline" size={16} color="#8B6FD1" />
+              <Ionicons name="pencil-outline" size={18} color={T.textMuted} />
             </View>
 
-            <Text style={styles.label}>Nama Pengguna (Username)</Text>
+            <Text style={styles.label}>{t('profile.username')}</Text>
             <View style={styles.inputRow}>
               <Text style={styles.usernamePrefix}>@</Text>
               <TextInput
@@ -179,21 +183,21 @@ export default function EditProfileScreen({ profile, email, onClose, onSaved }) 
                 value={username}
                 onChangeText={(t) => setUsername(t.replace(/[^a-z0-9._]/gi, ''))}
                 placeholder="username"
-                placeholderTextColor="#B3A6D9"
+                placeholderTextColor={T.textMuted}
                 autoCapitalize="none"
               />
             </View>
 
             <View style={styles.labelRow}>
-              <Text style={styles.label}>Bio Singkat</Text>
+              <Text style={styles.label}>{t('profile.bio')}</Text>
               <Text style={styles.charCount}>{bio.length} / 150</Text>
             </View>
             <TextInput
               style={styles.bioInput}
               value={bio}
               onChangeText={(t) => setBio(t.slice(0, 150))}
-              placeholder="Ceritakan sedikit tentang dirimu..."
-              placeholderTextColor="#B3A6D9"
+              placeholder={t('profile.bioPh')}
+              placeholderTextColor={T.textMuted}
               multiline
               maxLength={150}
             />
@@ -201,25 +205,25 @@ export default function EditProfileScreen({ profile, email, onClose, onSaved }) 
 
           <View style={styles.card}>
             <View style={styles.sectionHeader}>
-              <Ionicons name="mail-outline" size={16} color="#8B6FD1" />
-              <Text style={styles.sectionTitle}>Kontak & Akun</Text>
+              <Ionicons name="mail-outline" size={18} color={T.primary} />
+              <Text style={styles.sectionTitle}>{t('profile.contact')}</Text>
             </View>
 
-            <Text style={styles.label}>Alamat Email</Text>
+            <Text style={styles.label}>{t('profile.email')}</Text>
             <View style={styles.inputRowDisabled}>
-              <Ionicons name="mail-outline" size={16} color="#A794D1" />
+              <Ionicons name="mail-outline" size={18} color={T.textMuted} />
               <Text style={styles.inputDisabledText}>{email}</Text>
             </View>
 
-            <Text style={styles.label}>Nomor Telepon</Text>
+            <Text style={styles.label}>{t('profile.phone')}</Text>
             <View style={styles.inputRow}>
-              <Ionicons name="call-outline" size={16} color="#8B6FD1" />
+              <Ionicons name="call-outline" size={18} color={T.primary} />
               <TextInput
                 style={styles.inputFlex}
                 value={phone}
                 onChangeText={setPhone}
                 placeholder="+62 8xx-xxxx-xxxx"
-                placeholderTextColor="#B3A6D9"
+                placeholderTextColor={T.textMuted}
                 keyboardType="phone-pad"
               />
             </View>
@@ -235,14 +239,14 @@ export default function EditProfileScreen({ profile, email, onClose, onSaved }) 
               <ActivityIndicator size="small" color="#fff" />
             ) : (
               <>
-                <Ionicons name="save-outline" size={18} color="#fff" />
-                <Text style={styles.saveButtonText}>Simpan Perubahan</Text>
+                <Ionicons name="save-outline" size={20} color="#fff" />
+                <Text style={styles.saveButtonText}>{t('profile.save')}</Text>
               </>
             )}
           </TouchableOpacity>
 
           <TouchableOpacity style={styles.cancelButton} onPress={onClose} activeOpacity={0.7}>
-            <Text style={styles.cancelButtonText}>Batal</Text>
+            <Text style={styles.cancelButtonText}>{t('common.cancel')}</Text>
           </TouchableOpacity>
         </ScrollView>
       </View>
@@ -250,113 +254,127 @@ export default function EditProfileScreen({ profile, email, onClose, onSaved }) 
   );
 }
 
-const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: '#F7F5FC' },
+const makeStyles = (T) => ({
+  screen: { flex: 1, backgroundColor: T.bg },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingVertical: 12,
+    paddingHorizontal: 20,
+    paddingVertical: 16,
   },
-  iconButton: { width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center' },
-  headerTitle: { fontSize: 17, fontWeight: '700', color: '#3A2E5C' },
-  headerAvatarBadge: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    backgroundColor: '#8B6FD1',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
+  iconButton: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center', backgroundColor: T.bgSubtle },
+  headerTitle: { fontSize: T.fs(18), fontWeight: '800', color: T.textPrimary },
+  
   scrollContent: { paddingHorizontal: 20, paddingTop: 8, gap: 16 },
   card: {
-    backgroundColor: '#fff',
-    borderRadius: 20,
+    backgroundColor: T.surface,
+    borderRadius: RADIUS.lg,
     padding: 20,
-    shadowColor: '#8B6FD1',
-    shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.06,
-    shadowRadius: 10,
-    elevation: 1,
+    borderWidth: 1,
+    borderColor: T.borderSoft,
+    ...SHADOW.card,
   },
-  avatarWrapper: { alignSelf: 'center', marginBottom: 10, position: 'relative' },
+  
+  avatarWrapper: { 
+    alignSelf: 'center', 
+    marginBottom: 16, 
+    position: 'relative',
+    width: 100, 
+    height: 100, 
+  },
   avatarCircle: {
-    width: 96,
-    height: 96,
-    borderRadius: 48,
-    backgroundColor: '#8B6FD1',
+    width: 100,
+    height: 100,
+    borderRadius: 50,
+    backgroundColor: T.primary,
     alignItems: 'center',
     justifyContent: 'center',
-    overflow: 'hidden',
+    overflow: 'hidden', 
     borderWidth: 3,
-    borderColor: '#fff',
+    borderColor: T.surface,
+    ...SHADOW.card,
   },
   avatarImage: { width: '100%', height: '100%' },
-  avatarFallbackText: { color: '#fff', fontWeight: '700', fontSize: 32 },
+  avatarFallbackText: { color: '#fff', fontWeight: '800', fontSize: T.fs(36) },
+  
+  // INI BAGIAN YANG DIPERBAIKI (zIndex & elevation)
   avatarCameraButton: {
     position: 'absolute',
     bottom: 0,
     right: 0,
-    width: 30,
-    height: 30,
-    borderRadius: 15,
-    backgroundColor: '#8B6FD1',
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: T.primary,
     alignItems: 'center',
     justifyContent: 'center',
-    borderWidth: 2,
-    borderColor: '#fff',
+    borderWidth: 3,
+    borderColor: T.surface,
+    zIndex: 10, 
+    elevation: 10,
   },
-  changePhotoText: { textAlign: 'center', color: '#8B6FD1', fontWeight: '600', fontSize: 14 },
-  sectionHeader: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 16 },
-  sectionTitle: { fontSize: 15, fontWeight: '700', color: '#3A2E5C' },
-  label: { fontSize: 12, color: '#A794D1', fontWeight: '500', marginBottom: 6, marginTop: 4 },
+  changePhotoText: { textAlign: 'center', color: T.primary, fontWeight: '700', fontSize: T.fs(14) },
+  
+  sectionHeader: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 16 },
+  sectionTitle: { fontSize: T.fs(16), fontWeight: '800', color: T.textPrimary },
+  label: { fontSize: T.fs(13), color: T.textSecondary, fontWeight: '600', marginBottom: 8, marginTop: 4 },
   labelRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  charCount: { fontSize: 11, color: '#C6B8E8' },
+  charCount: { fontSize: T.fs(12), color: T.textMuted },
+  
   inputRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
-    backgroundColor: '#F7F5FC',
-    borderRadius: 14,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    marginBottom: 14,
+    gap: 10,
+    backgroundColor: T.bgSubtle,
+    borderRadius: RADIUS.md,
+    borderWidth: 1,
+    borderColor: T.borderSoft,
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+    marginBottom: 16,
   },
   inputRowDisabled: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
-    backgroundColor: '#EFEBF7',
-    borderRadius: 14,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    marginBottom: 14,
+    gap: 10,
+    backgroundColor: T.bgSubtle,
+    borderRadius: RADIUS.md,
+    borderWidth: 1,
+    borderColor: T.borderSoft,
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+    marginBottom: 16,
+    opacity: 0.7,
   },
-  inputFlex: { flex: 1, fontSize: 14, color: '#3A2E5C' },
-  inputDisabledText: { flex: 1, fontSize: 14, color: '#9B8DBF' },
-  usernamePrefix: { fontSize: 14, color: '#8B6FD1', fontWeight: '600' },
+  inputFlex: { flex: 1, fontSize: T.fs(15), color: T.textPrimary },
+  inputDisabledText: { flex: 1, fontSize: T.fs(15), color: T.textMuted },
+  usernamePrefix: { fontSize: T.fs(15), color: T.primary, fontWeight: '700' },
   bioInput: {
-    backgroundColor: '#F7F5FC',
-    borderRadius: 14,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    fontSize: 14,
-    color: '#3A2E5C',
-    minHeight: 80,
+    backgroundColor: T.bgSubtle,
+    borderRadius: RADIUS.md,
+    borderWidth: 1,
+    borderColor: T.borderSoft,
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+    fontSize: T.fs(15),
+    color: T.textPrimary,
+    minHeight: 100,
     textAlignVertical: 'top',
   },
+  
   saveButton: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
-    backgroundColor: '#8B6FD1',
-    borderRadius: 16,
+    backgroundColor: T.primary,
+    borderRadius: RADIUS.md,
     paddingVertical: 16,
-    marginTop: 4,
+    marginTop: 8,
+    ...SHADOW.card,
   },
-  saveButtonText: { color: '#fff', fontWeight: '700', fontSize: 15 },
-  cancelButton: { alignItems: 'center', paddingVertical: 14, backgroundColor: '#fff', borderRadius: 16 },
-  cancelButtonText: { color: '#8B8296', fontWeight: '600', fontSize: 14 },
+  saveButtonText: { color: '#fff', fontWeight: '700', fontSize: T.fs(16) },
+  cancelButton: { alignItems: 'center', paddingVertical: 16, backgroundColor: T.bgSubtle, borderRadius: RADIUS.md },
+  cancelButtonText: { color: T.textSecondary, fontWeight: '700', fontSize: T.fs(15) },
 });

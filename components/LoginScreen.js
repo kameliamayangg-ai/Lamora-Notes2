@@ -1,4 +1,7 @@
 import { useState } from 'react';
+import { RADIUS, SHADOW } from '../lib/theme';
+import { useTheme, useThemedStyles } from '../lib/settings';
+import { useT } from '../lib/i18n';
 import {
   View,
   Text,
@@ -10,7 +13,10 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { supabase } from '../lib/supabase';
 
-export default function LoginScreen({ onNavigateToRegister }) {
+export default function LoginScreen({ onNavigateToRegister, onNavigateToForgot }) {
+  const T = useTheme();
+  const t = useT();
+  const styles = useThemedStyles(makeStyles);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -20,7 +26,7 @@ export default function LoginScreen({ onNavigateToRegister }) {
   async function handleLogin() {
     setErrorMsg('');
     if (!email || !password) {
-      setErrorMsg('Email dan kata sandi wajib diisi');
+      setErrorMsg(t('login.required'));
       return;
     }
     setLoading(true);
@@ -42,14 +48,14 @@ export default function LoginScreen({ onNavigateToRegister }) {
         resizeMode="contain"
       />
       <Text style={styles.title}>Lamora</Text>
-      <Text style={styles.subtitle}>Selalu Ingat, Tak Pernah Lupa</Text>
+      <Text style={styles.subtitle}>{t('login.tagline')}</Text>
 
       <View style={styles.inputWrapper}>
-        <Ionicons name="mail-outline" size={20} color="#9B8AC4" style={styles.icon} />
+        <Ionicons name="mail-outline" size={20} color={T.textMuted} style={styles.icon} />
         <TextInput
           style={styles.input}
-          placeholder="Email"
-          placeholderTextColor="#B3A6D9"
+          placeholder={t('common.email')}
+          placeholderTextColor={T.textMuted}
           value={email}
           onChangeText={setEmail}
           autoCapitalize="none"
@@ -58,11 +64,11 @@ export default function LoginScreen({ onNavigateToRegister }) {
       </View>
 
       <View style={styles.inputWrapper}>
-        <Ionicons name="lock-closed-outline" size={20} color="#9B8AC4" style={styles.icon} />
+        <Ionicons name="lock-closed-outline" size={20} color={T.textMuted} style={styles.icon} />
         <TextInput
           style={styles.input}
-          placeholder="Kata Sandi"
-          placeholderTextColor="#B3A6D9"
+          placeholder={t('common.password')}
+          placeholderTextColor={T.textMuted}
           value={password}
           onChangeText={setPassword}
           secureTextEntry={!showPassword}
@@ -71,47 +77,47 @@ export default function LoginScreen({ onNavigateToRegister }) {
           <Ionicons
             name={showPassword ? 'eye-outline' : 'eye-off-outline'}
             size={20}
-            color="#9B8AC4"
+            color={T.textMuted}
           />
         </TouchableOpacity>
       </View>
 
       {errorMsg ? <Text style={styles.error}>{errorMsg}</Text> : null}
 
-      <TouchableOpacity>
-        <Text style={styles.forgotPassword}>Lupa kata sandi?</Text>
+      <TouchableOpacity onPress={onNavigateToForgot} style={{ alignSelf: 'flex-end' }}>
+        <Text style={styles.forgotPassword}>{t('login.forgot')}</Text>
       </TouchableOpacity>
 
       <TouchableOpacity style={styles.loginButton} onPress={handleLogin} disabled={loading}>
         <Text style={styles.loginButtonText}>
-          {loading ? 'Memproses...' : 'Masuk'}
+          {loading ? t('common.processing') : t('login.submit')}
         </Text>
       </TouchableOpacity>
 
       <View style={styles.dividerRow}>
         <View style={styles.divider} />
-        <Text style={styles.dividerText}>atau</Text>
+        <Text style={styles.dividerText}>{t('common.or')}</Text>
         <View style={styles.divider} />
       </View>
 
       <TouchableOpacity style={styles.googleButton}>
-        <Text style={styles.googleButtonText}>Lanjutkan dengan Google</Text>
+        <Text style={styles.googleButtonText}>{t('login.google')}</Text>
       </TouchableOpacity>
 
       <View style={styles.registerRow}>
-        <Text style={styles.registerText}>Belum punya akun? </Text>
+        <Text style={styles.registerText}>{t('login.noAccount')}</Text>
         <TouchableOpacity onPress={onNavigateToRegister}>
-          <Text style={styles.registerLink}>Daftar</Text>
+          <Text style={styles.registerLink}>{t('login.register')}</Text>
         </TouchableOpacity>
       </View>
     </View>
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (T) => ({
   container: {
     flex: 1,
-    backgroundColor: '#F3EBFF',
+    backgroundColor: T.bg, // Background putih bersih
     paddingHorizontal: 24,
     paddingTop: 60,
     alignItems: 'center',
@@ -122,20 +128,21 @@ const styles = StyleSheet.create({
     marginBottom: 16,
   },
   title: {
-    fontSize: 26,
-    fontWeight: 'bold',
-    color: '#8B6FD1',
+    ...T.FONT.h1, // Font standar baru
+    color: T.primary, // Warna aksen utama
   },
   subtitle: {
-    fontSize: 13,
-    color: '#A794D1',
+    ...T.FONT.body,
+    color: T.textSecondary,
     marginBottom: 32,
   },
   inputWrapper: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#E6DAF7',
-    borderRadius: 16,
+    backgroundColor: T.bgSubtle, // Background input abu-abu muda
+    borderRadius: RADIUS.md,
+    borderWidth: 1,
+    borderColor: T.border, // Border tipis
     paddingHorizontal: 16,
     paddingVertical: 14,
     width: '100%',
@@ -146,32 +153,33 @@ const styles = StyleSheet.create({
   },
   input: {
     flex: 1,
-    fontSize: 15,
-    color: '#5B4A82',
+    fontSize: T.fs(15),
+    color: T.textPrimary,
   },
   error: {
-    color: '#D9534F',
-    fontSize: 13,
+    color: T.danger,
+    fontSize: T.fs(13),
     marginBottom: 8,
     alignSelf: 'flex-start',
   },
   forgotPassword: {
-    color: '#9B8AC4',
-    fontSize: 13,
+    color: T.textMuted,
+    fontSize: T.fs(13),
     alignSelf: 'flex-end',
     marginBottom: 20,
   },
   loginButton: {
-    backgroundColor: '#9B87E0',
-    borderRadius: 16,
+    backgroundColor: T.primary, // Tombol utama warna solid
+    borderRadius: RADIUS.md,
     paddingVertical: 16,
     width: '100%',
     alignItems: 'center',
     marginBottom: 20,
+    ...SHADOW.card, // Shadow halus
   },
   loginButtonText: {
     color: '#fff',
-    fontSize: 16,
+    fontSize: T.fs(16),
     fontWeight: '600',
   },
   dividerRow: {
@@ -183,40 +191,38 @@ const styles = StyleSheet.create({
   divider: {
     flex: 1,
     height: 1,
-    backgroundColor: '#D9CCEE',
+    backgroundColor: T.border,
   },
   dividerText: {
     marginHorizontal: 10,
-    color: '#A794D1',
-    fontSize: 13,
+    color: T.textMuted,
+    fontSize: T.fs(13),
   },
   googleButton: {
-    backgroundColor: '#fff',
-    borderRadius: 16,
+    backgroundColor: T.surface,
+    borderRadius: RADIUS.md,
+    borderWidth: 1,
+    borderColor: T.border,
     paddingVertical: 16,
     width: '100%',
     alignItems: 'center',
     marginBottom: 40,
-    shadowColor: '#000',
-    shadowOpacity: 0.05,
-    shadowRadius: 4,
-    elevation: 1,
   },
   googleButtonText: {
-    fontSize: 15,
+    fontSize: T.fs(15),
     fontWeight: '500',
-    color: '#333',
+    color: T.textPrimary,
   },
   registerRow: {
     flexDirection: 'row',
   },
   registerText: {
-    fontSize: 14,
-    color: '#333',
+    fontSize: T.fs(14),
+    color: T.textSecondary,
   },
   registerLink: {
-    fontSize: 14,
-    color: '#8B6FD1',
+    fontSize: T.fs(14),
+    color: T.primary,
     fontWeight: '600',
   },
 });

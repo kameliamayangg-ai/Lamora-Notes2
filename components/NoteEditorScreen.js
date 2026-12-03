@@ -9,7 +9,7 @@ import {
   KeyboardAvoidingView,
   Platform,
   Alert,
-  ActivityIndicator,
+  Modal,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -19,54 +19,83 @@ import * as DocumentPicker from 'expo-document-picker';
 import { File } from 'expo-file-system';
 import { useAudioRecorder, RecordingPresets, AudioModule } from 'expo-audio';
 import { supabase } from '../lib/supabase';
+import { RADIUS, SHADOW } from '../lib/theme';
+import { useTheme, useThemedStyles } from '../lib/settings';
+import { noteInk } from '../lib/settings';
+import { useT, useLocale } from '../lib/i18n';
+import { usePremium, ensureQuota, isOverLimit, showLimitAlert } from '../lib/premium';
 
-const COLORS = [
-  { hex: '#FFFFFF', label: 'Putih' },
-  { hex: '#F3EBFF', label: 'Lavender' },
-  { hex: '#FFE9EF', label: 'Blush' },
-  { hex: '#E8F6EE', label: 'Mint' },
-  { hex: '#FFF3E0', label: 'Peach' },
+// Background kustom (bisa pakai gambar lokal atau warna)
+const BACKGROUND_OPTIONS = [
+  { id: 'default', type: 'color', value: '#FFFFFF' },
+  { id: 'floral', type: 'color', value: '#FFF3E0' }, // Pengganti gambar floral
+  { id: 'mint', type: 'color', value: '#E8F6EE' },
+  { id: 'peach', type: 'color', value: '#FFE4EC' },
 ];
 
-export default function NoteEditorScreen({ note, onClose, onSaved, onDeleted }) {
+// Ratakan pohon folder jadi daftar berurutan dengan kedalaman (untuk pilihan folder)
+function flattenFolders(folders, parentId = null, depth = 0) {
+  return folders
+    .filter((f) => (f.parent_id || null) === parentId)
+    .sort((a, b) => a.name.localeCompare(b.name))
+    .flatMap((f) => [{ ...f, depth }, ...flattenFolders(folders, f.id, depth + 1)]);
+}
+
+export default function NoteEditorScreen({ note, onClose, onSaved, onDeleted, onUpgrade, initialFolderId }) {
+  const T = useTheme();
+  const t = useT();
+  const locale = useLocale();
+  const styles = useThemedStyles(makeStyles);
   const insets = useSafeAreaInsets();
+  const { isPremium } = usePremium();
   const richText = useRef();
   const audioRecorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
 
   const [title, setTitle] = useState(note?.title || '');
   const [tag, setTag] = useState(note?.tag || '');
-  const [color, setColor] = useState(note?.color || COLORS[0].hex);
-  const [markdownMode, setMarkdownMode] = useState(false);
+  const [bgColor, setBgColor] = useState(note?.color || BACKGROUND_OPTIONS[0].value);
+  const ink = noteInk(T, bgColor); // warna latar & tinta lembar catatan
+  const [noteId, setNoteId] = useState(note?.id || null);
+
+  // Folder tempat catatan disimpan
+  const en = locale === 'en-US';
+  const [folders, setFolders] = useState([]);
+  const [folderId, setFolderId] = useState(note?.folder_id ?? initialFolderId ?? null);
+  const [folderPickerVisible, setFolderPickerVisible] = useState(false);
+  useEffect(() => {
+    (async () => {
+      const { data: { user } } = await supabase.auth.getUser();
+      if (!user) return;
+      const { data, error } = await supabase
+        .from('folders')
+        .select('id, name, parent_id')
+        .eq('user_id', user.id)
+        .order('name', { ascending: true });
+      if (!error) setFolders(data || []);
+    })();
+  }, []);
+  const folderName = folders.find((f) => f.id === folderId)?.name;
+  
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
-  const [uploadLabel, setUploadLabel] = useState('');
   const [isRecording, setIsRecording] = useState(false);
-  const [noteId, setNoteId] = useState(note?.id || null);
   const [attachments, setAttachments] = useState([]);
 
-  const [categories, setCategories] = useState([]);
-  const [categoryId, setCategoryId] = useState(note?.category_id || null);
-  const [isPinned, setIsPinned] = useState(note?.is_pinned || false);
+  // State untuk UI Menu
+  const [textMenuVisible, setTextMenuVisible] = useState(false);
+  const [textToolbarVisible, setTextToolbarVisible] = useState(false);
+  const [moreMenuVisible, setMoreMenuVisible] = useState(false);
+  const [bgPickerVisible, setBgPickerVisible] = useState(false);
+
   const [checklist, setChecklist] = useState(
     Array.isArray(note?.checklist) ? note.checklist : []
   );
   const [newChecklistText, setNewChecklistText] = useState('');
+  const [checklistVisible, setChecklistVisible] = useState(false);
 
   useEffect(() => {
     if (noteId) fetchAttachments();
-    fetchCategories();
   }, []);
-
-  async function fetchCategories() {
-    const { data: { user } } = await supabase.auth.getUser();
-    if (!user) return;
-    const { data } = await supabase
-      .from('categories')
-      .select('*')
-      .eq('user_id', user.id)
-      .order('created_at', { ascending: true });
-    setCategories(data || []);
-  }
 
   function addChecklistItem() {
     if (!newChecklistText.trim()) return;
@@ -80,10 +109,6 @@ export default function NoteEditorScreen({ note, onClose, onSaved, onDeleted }) 
     setChecklist(updated);
   }
 
-  function removeChecklistItem(index) {
-    setChecklist(checklist.filter((_, i) => i !== index));
-  }
-
   async function fetchAttachments() {
     const { data } = await supabase
       .from('note_attachments')
@@ -93,38 +118,21 @@ export default function NoteEditorScreen({ note, onClose, onSaved, onDeleted }) 
     setAttachments(data || []);
   }
 
-  async function ensureNoteSaved() {
-    if (noteId) return noteId;
-
-    const html = await richText.current?.getContentHtml();
-    const { data: { user } } = await supabase.auth.getUser();
-    const { data, error } = await supabase
-      .from('notes')
-      .insert({
-        user_id: user.id,
-        title,
-        content: html || '',
-        color,
-        tag: tag || null,
-        category_id: categoryId,
-        is_pinned: isPinned,
-        checklist,
-      })
-      .select()
-      .single();
-
-    if (error) {
-      Alert.alert('Gagal', 'Tidak bisa menyimpan catatan.');
-      return null;
-    }
-    setNoteId(data.id);
-    return data.id;
-  }
-
   async function uploadToStorage(uri, fileName, contentType) {
+    // Paket gratis: batas unggahan file per hari
+    const okQuota = await ensureQuota({
+      isPremium,
+      feature: 'file_upload',
+      limitKey: 'filesPerDay',
+      locale,
+    });
+    if (!okQuota) {
+      const err = new Error('quota');
+      err.quota = true;
+      throw err;
+    }
     const { data: { user } } = await supabase.auth.getUser();
     const path = `${user.id}/${Date.now()}-${fileName}`;
-
     const file = new File(uri);
     const arrayBuffer = await file.arrayBuffer();
 
@@ -133,37 +141,64 @@ export default function NoteEditorScreen({ note, onClose, onSaved, onDeleted }) 
       .upload(path, arrayBuffer, { contentType, upsert: false });
 
     if (error) throw error;
-
     const { data } = supabase.storage.from('note-media').getPublicUrl(path);
     return data.publicUrl;
   }
 
-  async function handlePickImage() {
-    const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (!permission.granted) {
-      Alert.alert('Izin dibutuhkan', 'Aplikasi butuh akses galeri untuk memilih gambar.');
-      return;
+  async function handlePickImage(source) {
+    if (source === 'camera') {
+      const perm = await ImagePicker.requestCameraPermissionsAsync();
+      if (!perm.granted) return;
+    } else {
+      const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!perm.granted) return;
     }
 
-    const result = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ['images'],
-      quality: 0.4,
-    });
+    const result = source === 'camera' 
+      ? await ImagePicker.launchCameraAsync({ quality: 0.4 })
+      : await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.4 });
 
     if (result.canceled) return;
 
     try {
       setUploading(true);
-      setUploadLabel('Mengunggah gambar...');
       const asset = result.assets[0];
-      const fileName = asset.fileName || `image-${Date.now()}.jpg`;
-      const url = await uploadToStorage(asset.uri, fileName, 'image/jpeg');
+      const url = await uploadToStorage(asset.uri, asset.fileName || `img-${Date.now()}.jpg`, 'image/jpeg');
       richText.current?.insertImage(url);
     } catch (e) {
-      Alert.alert('Gagal', 'Tidak bisa mengunggah gambar. ' + (e?.message || ''));
+      if (!e?.quota) Alert.alert(t('common.failed'), t('editor.imgFail'));
     } finally {
       setUploading(false);
-      setUploadLabel('');
+    }
+  }
+
+  async function handlePickAttachment() {
+    // Simpan dulu note jika belum ada
+    if (!noteId) {
+      Alert.alert(t('editor.info'), t('editor.saveFirst'));
+      return;
+    }
+    const result = await DocumentPicker.getDocumentAsync({ type: '*/*' });
+    if (result.canceled) return;
+    
+    try {
+      setUploading(true);
+      const asset = result.assets[0];
+      const url = await uploadToStorage(asset.uri, asset.name, asset.mimeType || 'application/octet-stream');
+      const { data: { user } } = await supabase.auth.getUser();
+      
+      await supabase.from('note_attachments').insert({
+        note_id: noteId,
+        user_id: user.id,
+        file_name: asset.name,
+        file_url: url,
+        file_type: asset.mimeType || '',
+      });
+      fetchAttachments();
+    } catch (e) {
+      if (!e?.quota) Alert.alert(t('common.failed'), t('editor.fileFail'));
+    } finally {
+      setUploading(false);
     }
   }
 
@@ -171,76 +206,27 @@ export default function NoteEditorScreen({ note, onClose, onSaved, onDeleted }) 
     if (isRecording) {
       try {
         setUploading(true);
-        setUploadLabel('Mengunggah catatan suara...');
         await audioRecorder.stop();
         const uri = audioRecorder.uri;
         setIsRecording(false);
-
-        if (!uri) throw new Error('Rekaman tidak ditemukan');
-
-        const fileName = `voice-${Date.now()}.m4a`;
-        const url = await uploadToStorage(uri, fileName, 'audio/m4a');
-        richText.current?.insertHTML(
-          `<div style="margin:8px 0;"><audio controls src="${url}" style="width:100%;"></audio></div>`
-        );
+        if (uri) {
+          const url = await uploadToStorage(uri, `voice-${Date.now()}.m4a`, 'audio/m4a');
+          richText.current?.insertHTML(
+            `<div style="margin:8px 0;"><audio controls src="${url}" style="width:100%;"></audio></div>`
+          );
+        }
       } catch (e) {
-        Alert.alert('Gagal', 'Tidak bisa mengunggah catatan suara. ' + (e?.message || ''));
+        if (!e?.quota) Alert.alert(t('common.failed'), t('editor.voiceFail'));
       } finally {
         setUploading(false);
-        setUploadLabel('');
       }
       return;
     }
-
-    const permission = await AudioModule.requestRecordingPermissionsAsync();
-    if (!permission.granted) {
-      Alert.alert('Izin dibutuhkan', 'Aplikasi butuh akses mikrofon untuk merekam.');
-      return;
-    }
-
-    try {
-      await audioRecorder.prepareToRecordAsync();
-      audioRecorder.record();
-      setIsRecording(true);
-    } catch (e) {
-      Alert.alert('Gagal', 'Tidak bisa memulai rekaman. ' + (e?.message || ''));
-    }
-  }
-
-  async function handlePickAttachment() {
-    const savedId = await ensureNoteSaved();
-    if (!savedId) return;
-
-    const result = await DocumentPicker.getDocumentAsync({ type: '*/*' });
-    if (result.canceled) return;
-
-    try {
-      setUploading(true);
-      setUploadLabel('Mengunggah lampiran...');
-      const asset = result.assets[0];
-      const url = await uploadToStorage(asset.uri, asset.name, asset.mimeType || 'application/octet-stream');
-
-      const { data: { user } } = await supabase.auth.getUser();
-      await supabase.from('note_attachments').insert({
-        note_id: savedId,
-        user_id: user.id,
-        file_name: asset.name,
-        file_url: url,
-        file_type: asset.mimeType || '',
-      });
-
-      fetchAttachments();
-    } catch (e) {
-      Alert.alert('Gagal', 'Tidak bisa mengunggah lampiran. ' + (e?.message || ''));
-    } finally {
-      setUploading(false);
-      setUploadLabel('');
-    }
-  }
-
-  async function removeAttachment(id) {
-    await supabase.from('note_attachments').delete().eq('id', id);
-    fetchAttachments();
+    const perm = await AudioModule.requestRecordingPermissionsAsync();
+    if (!perm.granted) return;
+    await audioRecorder.prepareToRecordAsync();
+    audioRecorder.record();
+    setIsRecording(true);
   }
 
   async function handleSave() {
@@ -249,438 +235,376 @@ export default function NoteEditorScreen({ note, onClose, onSaved, onDeleted }) 
       onClose();
       return;
     }
-
     setSaving(true);
     const { data: { user } } = await supabase.auth.getUser();
+    const payload = {
+      title, content: html, color: bgColor, tag: tag || null, checklist,
+      updated_at: new Date().toISOString(),
+    };
+    // folder hanya dikirim kalau berubah (aman walau kolom folder_id belum ada)
+    if (folderId !== (note?.folder_id ?? null)) payload.folder_id = folderId;
 
     if (noteId) {
-      await supabase
-        .from('notes')
-        .update({
-          title,
-          content: html,
-          color,
-          tag: tag || null,
-          category_id: categoryId,
-          is_pinned: isPinned,
-          checklist,
-          updated_at: new Date().toISOString(),
-        })
-        .eq('id', noteId);
+      const { error } = await supabase.from('notes').update(payload).eq('id', noteId);
+      if (error) {
+        setSaving(false);
+        Alert.alert(t('common.failed'), error.message);
+        return;
+      }
     } else {
-      await supabase.from('notes').insert({
-        user_id: user.id,
-        title,
-        content: html,
-        color,
-        tag: tag || null,
-        category_id: categoryId,
-        is_pinned: isPinned,
-        checklist,
-      });
+      // Paket gratis: batas jumlah catatan (server juga menolak lewat trigger)
+      if (!isPremium) {
+        const { count } = await supabase
+          .from('notes')
+          .select('id', { count: 'exact', head: true })
+          .eq('user_id', user.id);
+        if (isOverLimit(isPremium, 'notes', count || 0)) {
+          setSaving(false);
+          showLimitAlert({ key: 'notes', locale, onUpgrade });
+          return;
+        }
+      }
+      const { error } = await supabase.from('notes').insert({ ...payload, user_id: user.id });
+      if (error) {
+        setSaving(false);
+        Alert.alert(t('common.failed'), error.message);
+        return;
+      }
     }
-
     setSaving(false);
     onSaved();
   }
 
-  function handleDelete() {
-    Alert.alert('Hapus Catatan', 'Yakin ingin menghapus catatan ini?', [
-      { text: 'Batal', style: 'cancel' },
-      {
-        text: 'Hapus',
-        style: 'destructive',
-        onPress: async () => {
-          await supabase.from('notes').delete().eq('id', noteId);
-          onDeleted();
-        },
-      },
-    ]);
-  }
-
   return (
-    <KeyboardAvoidingView
-      style={{ flex: 1 }}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-    >
-      <View style={[styles.screen, { paddingTop: insets.top }]}>
+    <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      <View style={[styles.screen, { paddingTop: insets.top, backgroundColor: ink.bg }]}>
+        
+        {/* HEADER ATAS */}
         <View style={styles.header}>
           <TouchableOpacity onPress={onClose} activeOpacity={0.7} style={styles.iconButton}>
-            <Ionicons name="arrow-back" size={20} color="#3A2E5C" />
+            <Ionicons name="arrow-back" size={24} color={ink.primary} />
           </TouchableOpacity>
+          <View style={{ flexDirection: 'row', gap: 16 }}>
+            {/* PERBAIKAN: Menggunakan sendAction untuk undo/redo */}
+            <TouchableOpacity onPress={() => richText.current?.sendAction(actions.undo, 'result')}>
+              <Ionicons name="arrow-undo" size={24} color={ink.muted} />
+            </TouchableOpacity>
+            <TouchableOpacity onPress={() => richText.current?.sendAction(actions.redo, 'result')}>
+              <Ionicons name="arrow-redo" size={24} color={ink.muted} />
+            </TouchableOpacity>
+            <TouchableOpacity onPress={handleSave} disabled={saving}>
+              <Ionicons name="checkmark" size={28} color={saving ? ink.muted : T.primary} />
+            </TouchableOpacity>
+          </View>
+        </View>
+
+        <ScrollView style={{ flex: 1 }} contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
           <TextInput
-            style={styles.titleInput}
-            placeholder="Judul catatan..."
-            placeholderTextColor="#C6B8E8"
+            style={[styles.titleInput, { color: ink.primary }]}
+            placeholder={t('editor.title')}
+            placeholderTextColor={ink.muted}
             value={title}
             onChangeText={setTitle}
           />
-          {uploading ? (
-            <ActivityIndicator size="small" color="#8B6FD1" style={{ marginHorizontal: 8 }} />
-          ) : (
-            <TouchableOpacity onPress={handleSave} activeOpacity={0.7} disabled={saving} style={styles.iconButton}>
-              <Ionicons name="checkmark-circle" size={22} color="#8B6FD1" />
-            </TouchableOpacity>
-          )}
-          <TouchableOpacity
-            onPress={() => setIsPinned(!isPinned)}
-            activeOpacity={0.7}
-            style={styles.iconButton}
-          >
-            <Ionicons name={isPinned ? 'bookmark' : 'bookmark-outline'} size={19} color="#8B6FD1" />
-          </TouchableOpacity>
-          <TouchableOpacity onPress={handlePickAttachment} activeOpacity={0.7} style={styles.iconButton} disabled={uploading}>
-            <Ionicons name="attach-outline" size={20} color="#8B6FD1" />
-          </TouchableOpacity>
-          {noteId ? (
-            <TouchableOpacity onPress={handleDelete} activeOpacity={0.7} style={styles.iconButton}>
-              <Ionicons name="ellipsis-horizontal" size={18} color="#8B6FD1" />
-            </TouchableOpacity>
-          ) : null}
-        </View>
+          <View style={styles.metaRow}>
+            <Text style={[styles.metaText, { color: ink.muted }]}>
+              {new Date().toLocaleDateString(locale, { day: 'numeric', month: 'long', year: 'numeric' })} 
+              {' | '}{t('editor.chars', { n: title.length })}
+            </Text>
+          </View>
 
-        {uploading && uploadLabel ? (
-          <Text style={styles.uploadStatusText}>{uploadLabel}</Text>
-        ) : null}
-
-        <View style={styles.tagInputWrapper}>
-          <Ionicons name="pricetag-outline" size={14} color="#B3A6D9" />
-          <TextInput
-            style={styles.tagInput}
-            placeholder="Tambah tag, pisah dengan koma (mis: Personal, Ide)"
-            placeholderTextColor="#C6B8E8"
-            value={tag}
-            onChangeText={setTag}
-          />
-        </View>
-
-        {categories.length > 0 && (
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.categoryRow}
-          >
-            {categories.map((c) => {
-              const isActive = categoryId === c.id;
-              return (
-                <TouchableOpacity
-                  key={c.id}
-                  style={[styles.categoryChip, isActive && { backgroundColor: c.color || '#8B6FD1' }]}
-                  onPress={() => setCategoryId((prev) => (prev === c.id ? null : c.id))}
-                  activeOpacity={0.7}
-                >
-                  <View style={[styles.categoryDot, { backgroundColor: isActive ? '#fff' : (c.color || '#8B6FD1') }]} />
-                  <Text style={[styles.categoryChipText, isActive && styles.categoryChipTextActive]}>
-                    {c.name}
-                  </Text>
+          {/* LIST CHECKLIST */}
+          {checklist.length > 0 && (
+            <View style={{ marginBottom: 16 }}>
+              {checklist.map((item, index) => (
+                <TouchableOpacity key={index} style={styles.checklistRow} onPress={() => toggleChecklistItem(index)}>
+                  <Ionicons name={item.done ? 'checkmark-circle' : 'ellipse-outline'} size={22} color={item.done ? T.primary : ink.muted} />
+                  <Text style={[styles.checklistText, { color: ink.primary }, item.done && { textDecorationLine: 'line-through', color: ink.muted }]}>{item.title}</Text>
                 </TouchableOpacity>
-              );
-            })}
-          </ScrollView>
-        )}
-
-        <View style={styles.checklistSection}>
-          {checklist.map((item, index) => (
-            <View key={index} style={styles.checklistEditRow}>
-              <TouchableOpacity onPress={() => toggleChecklistItem(index)} activeOpacity={0.7}>
-                <View style={[styles.checklistCheckbox, item.done && styles.checklistCheckboxDone]}>
-                  {item.done && <Ionicons name="checkmark" size={11} color="#fff" />}
-                </View>
-              </TouchableOpacity>
-              <Text style={[styles.checklistEditText, item.done && styles.checklistEditTextDone]}>
-                {item.title}
-              </Text>
-              <TouchableOpacity onPress={() => removeChecklistItem(index)} activeOpacity={0.7}>
-                <Ionicons name="close" size={16} color="#C6B8E8" />
-              </TouchableOpacity>
+              ))}
             </View>
-          ))}
-          <View style={styles.addChecklistRow}>
-            <Ionicons name="checkbox-outline" size={16} color="#B3A6D9" />
-            <TextInput
-              style={styles.addChecklistInput}
-              placeholder="Tambah item checklist..."
-              placeholderTextColor="#C6B8E8"
-              value={newChecklistText}
-              onChangeText={setNewChecklistText}
-              onSubmitEditing={addChecklistItem}
+          )}
+
+          {/* EDITOR */}
+          <View style={styles.editorWrapper}>
+            <RichEditor
+              ref={richText}
+              initialContentHTML={note?.content || ''}
+              placeholder={t('editor.start')}
+              editorStyle={{
+                backgroundColor: 'transparent',
+                placeholderColor: ink.muted,
+                color: ink.primary,
+                contentCSSText: 'font-size: 16px; line-height: 1.6; padding: 0;',
+              }}
+              style={styles.editor}
             />
-            <TouchableOpacity onPress={addChecklistItem} activeOpacity={0.7}>
-              <Ionicons name="add-circle" size={20} color="#8B6FD1" />
-            </TouchableOpacity>
+            {/* TOOLBAR TERSEMBUNYI: Penting agar fungsi sendAction bekerja optimal */}
+            <RichToolbar
+              editor={richText}
+              actions={[
+                actions.setBold, actions.setItalic, actions.setUnderline,
+                actions.insertBulletsList, actions.insertOrderedList, actions.heading1
+              ]}
+              style={{ display: 'none' }}
+            />
           </View>
+
+          {/* LAMPIRAN FILE */}
+          {attachments.length > 0 && (
+            <View style={{ marginTop: 20 }}>
+              <Text style={{ fontWeight: 'bold', color: ink.primary, marginBottom: 8 }}>{t('editor.attachments')}</Text>
+              {attachments.map(a => (
+                <View key={a.id} style={styles.attachmentChip}>
+                  <Ionicons name="document-outline" size={16} color={T.primary} />
+                  <Text style={{ flex: 1, fontSize: 13, color: T.textPrimary }} numberOfLines={1}>{a.file_name}</Text>
+                </View>
+              ))}
+            </View>
+          )}
+        </ScrollView>
+
+        {/* TOOLBAR BAWAH */}
+        <View style={[styles.bottomToolbar, { paddingBottom: Math.max(insets.bottom, 10) }]}>
+          <TouchableOpacity onPress={() => setTextMenuVisible(true)} style={styles.toolBtn}>
+            <Text style={{ fontSize: 22, fontWeight: 'bold', color: T.textPrimary }}>T</Text>
+          </TouchableOpacity>
+          
+          <TouchableOpacity onPress={() => setChecklistVisible(true)} style={styles.toolBtn}>
+            <Ionicons name="checkmark-circle-outline" size={26} color={T.textPrimary} />
+          </TouchableOpacity>
+          
+          <TouchableOpacity onPress={() => setBgPickerVisible(true)} style={styles.toolBtn}>
+            <Ionicons name="color-palette-outline" size={26} color={T.textPrimary} />
+          </TouchableOpacity>
+          
+          <TouchableOpacity onPress={() => setMoreMenuVisible(true)} style={styles.toolBtn}>
+            <Ionicons name="image-outline" size={26} color={T.textPrimary} />
+          </TouchableOpacity>
+          
+          <TouchableOpacity onPress={handleToggleRecording} style={styles.toolBtn}>
+            <Ionicons name={isRecording ? 'stop-circle' : 'mic-outline'} size={26} color={isRecording ? T.danger : T.textPrimary} />
+          </TouchableOpacity>
+
+          <TouchableOpacity onPress={() => setTextToolbarVisible(true)} style={styles.toolBtn}>
+            <Ionicons name="ellipsis-vertical" size={26} color={T.textPrimary} />
+          </TouchableOpacity>
         </View>
 
-        <View style={styles.metaRow}>
-          <View style={styles.colorRowWrapper}>
-            {COLORS.map((c) => (
-              <TouchableOpacity
-                key={c.hex}
-                style={[
-                  styles.colorDot,
-                  { backgroundColor: c.hex },
-                  color === c.hex && styles.colorDotActive,
-                ]}
-                onPress={() => setColor(c.hex)}
-                activeOpacity={0.7}
-              >
-                {color === c.hex && <Ionicons name="checkmark" size={12} color="#8B6FD1" />}
-              </TouchableOpacity>
-            ))}
-          </View>
-          <View style={styles.markdownRow}>
-            <Text style={styles.markdownLabel}>Markdown</Text>
-            <TouchableOpacity
-              style={[styles.toggle, markdownMode && styles.toggleOn]}
-              onPress={() => setMarkdownMode(!markdownMode)}
-              activeOpacity={0.8}
-            >
-              <View style={[styles.toggleKnob, markdownMode && styles.toggleKnobOn]} />
-            </TouchableOpacity>
-          </View>
-        </View>
-
-        {attachments.length > 0 && (
-          <View style={styles.attachmentRow}>
-            {attachments.map((a) => (
-              <View key={a.id} style={styles.attachmentChip}>
-                <Ionicons name="document-text-outline" size={14} color="#8B6FD1" />
-                <Text style={styles.attachmentChipText} numberOfLines={1}>
-                  {a.file_name}
-                </Text>
-                <TouchableOpacity onPress={() => removeAttachment(a.id)} activeOpacity={0.7}>
-                  <Ionicons name="close-circle" size={16} color="#C6B8E8" />
+        {/* MODAL PENGATURAN TEKS (SUDAH DIPERBAIKI) */}
+        <Modal visible={textMenuVisible} transparent animationType="fade">
+          <TouchableOpacity style={styles.modalOverlay} onPress={() => setTextMenuVisible(false)}>
+            <View style={styles.textMenuCard}>
+              <View style={styles.textMenuRow}>
+                <TouchableOpacity onPress={() => { richText.current?.sendAction(actions.setBold, 'result'); setTextMenuVisible(false); }}>
+                  <Text style={styles.menuIcon}>B</Text>
+                </TouchableOpacity>
+                <TouchableOpacity onPress={() => { richText.current?.sendAction(actions.setItalic, 'result'); setTextMenuVisible(false); }}>
+                  <Text style={[styles.menuIcon, { fontStyle: 'italic' }]}>I</Text>
+                </TouchableOpacity>
+                <TouchableOpacity onPress={() => { richText.current?.sendAction(actions.setUnderline, 'result'); setTextMenuVisible(false); }}>
+                  <Text style={[styles.menuIcon, { textDecorationLine: 'underline' }]}>U</Text>
+                </TouchableOpacity>
+                <TouchableOpacity onPress={() => setTextMenuVisible(false)}>
+                  <Ionicons name="close" size={24} color={T.textPrimary} />
                 </TouchableOpacity>
               </View>
-            ))}
-          </View>
-        )}
-
-        <View style={[styles.editorWrapper, { backgroundColor: color }]}>
-          <RichEditor
-            ref={richText}
-            initialContentHTML={note?.content || ''}
-            placeholder="Mulai menulis..."
-            editorStyle={{
-              backgroundColor: color,
-              placeholderColor: '#B3A6D9',
-              color: '#3A2E5C',
-              contentCSSText: 'font-size: 15px; line-height: 1.6; padding: 14px 6px 6px 6px;',
-            }}
-            style={styles.editor}
-          />
-        </View>
-
-        <RichToolbar
-          editor={richText}
-          selectedIconTint="#8B6FD1"
-          iconTint="#B3A6D9"
-          style={styles.toolbar}
-          actions={[
-            actions.setBold,
-            actions.setItalic,
-            actions.setUnderline,
-            actions.heading1,
-            actions.insertBulletsList,
-            actions.insertOrderedList,
-          ]}
-          iconMap={{
-            [actions.heading1]: ({ tintColor }) => (
-              <Text style={{ color: tintColor, fontWeight: '700', fontSize: 13 }}>H1</Text>
-            ),
-          }}
-        />
-        <View style={[styles.extraToolbarRow, { paddingBottom: insets.bottom + 10 }]}>
-          <TouchableOpacity onPress={handlePickImage} activeOpacity={0.7} style={styles.extraIconButton} disabled={uploading}>
-            <Ionicons name="image-outline" size={18} color="#8B6FD1" />
+              <View style={styles.textMenuDivider} />
+              <View style={styles.textMenuRow}>
+                <TouchableOpacity onPress={() => { richText.current?.sendAction(actions.insertBulletsList, 'result'); setTextMenuVisible(false); }}>
+                  <Ionicons name="list" size={24} color={T.textPrimary} />
+                </TouchableOpacity>
+                <TouchableOpacity onPress={() => { richText.current?.sendAction(actions.insertOrderedList, 'result'); setTextMenuVisible(false); }}>
+                  <Ionicons name="reorder-four" size={24} color={T.textPrimary} />
+                </TouchableOpacity>
+                <TouchableOpacity onPress={() => { richText.current?.sendAction(actions.heading1, 'result'); setTextMenuVisible(false); }}>
+                  <Text style={styles.menuIcon}>H1</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
           </TouchableOpacity>
-          <TouchableOpacity
-            onPress={handleToggleRecording}
-            activeOpacity={0.7}
-            style={[styles.extraIconButton, isRecording && styles.extraIconButtonRecording]}
-            disabled={uploading}
-          >
-            <Ionicons name={isRecording ? 'stop' : 'mic-outline'} size={18} color={isRecording ? '#fff' : '#8B6FD1'} />
+        </Modal>
+
+        {/* MODAL PILIH GAMBAR */}
+        <Modal visible={moreMenuVisible} transparent animationType="slide">
+          <TouchableOpacity style={styles.modalOverlayBottom} onPress={() => setMoreMenuVisible(false)}>
+            <View style={styles.bottomSheet}>
+              <TouchableOpacity style={styles.sheetItem} onPress={() => { setMoreMenuVisible(false); handlePickImage('camera'); }}>
+                <Ionicons name="camera" size={24} color={T.textMuted} />
+                <Text style={styles.sheetText}>{t('editor.camera')}</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={styles.sheetItem} onPress={() => { setMoreMenuVisible(false); handlePickImage('library'); }}>
+                <Ionicons name="images" size={24} color={T.textMuted} />
+                <Text style={styles.sheetText}>{t('editor.album')}</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={styles.sheetItem} onPress={() => { setMoreMenuVisible(false); handlePickAttachment(); }}>
+                <Ionicons name="document-attach" size={24} color={T.textMuted} />
+                <Text style={styles.sheetText}>{t('editor.fileAttach')}</Text>
+              </TouchableOpacity>
+            </View>
           </TouchableOpacity>
-        </View>
+        </Modal>
+
+        {/* MODAL TITIK TIGA */}
+        <Modal visible={textToolbarVisible} transparent animationType="fade">
+          <TouchableOpacity style={styles.modalOverlay} onPress={() => setTextToolbarVisible(false)}>
+            <View style={[styles.textMenuCard, { position: 'absolute', bottom: 80, right: 20 }]}>
+              <TouchableOpacity style={styles.menuListItem} onPress={() => { setTextToolbarVisible(false); setBgPickerVisible(true); }}>
+                <Text style={styles.menuListText}>{t('editor.sheetColor')}</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={styles.menuListItem} onPress={() => { setTextToolbarVisible(false); setFolderPickerVisible(true); }}>
+                <Text style={styles.menuListText}>{folderName ? `Folder: ${folderName}` : 'Folder'}</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={styles.menuListItem} onPress={() => { setTextToolbarVisible(false); Alert.alert(t('editor.info'), t('editor.soon')); }}>
+                <Text style={styles.menuListText}>{t('editor.cover')}</Text>
+              </TouchableOpacity>
+            </View>
+          </TouchableOpacity>
+        </Modal>
+
+        {/* MODAL GANTI BACKGROUND */}
+        <Modal visible={bgPickerVisible} transparent animationType="slide">
+          <TouchableOpacity style={styles.modalOverlayBottom} onPress={() => setBgPickerVisible(false)}>
+            <View style={[styles.bottomSheet, { paddingHorizontal: 20 }]}>
+              <Text style={{ fontSize: 16, fontWeight: 'bold', marginBottom: 16, color: T.textPrimary }}>{t('editor.pickTheme')}</Text>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+                {BACKGROUND_OPTIONS.map(bg => (
+                  <TouchableOpacity 
+                    key={bg.id} 
+                    style={[styles.bgOption, { backgroundColor: bg.value }, bgColor === bg.value && { borderColor: T.primary, borderWidth: 3 }]}
+                    onPress={() => { setBgColor(bg.value); setBgPickerVisible(false); }}
+                  />
+                ))}
+              </ScrollView>
+            </View>
+          </TouchableOpacity>
+        </Modal>
+
+        {/* MODAL PILIH FOLDER */}
+        <Modal visible={folderPickerVisible} transparent animationType="slide" onRequestClose={() => setFolderPickerVisible(false)}>
+          <TouchableOpacity style={styles.modalOverlayBottom} onPress={() => setFolderPickerVisible(false)} activeOpacity={1}>
+            <View style={[styles.bottomSheet, { paddingHorizontal: 20, maxHeight: '70%' }]}>
+              <Text style={{ fontSize: 16, fontWeight: 'bold', marginBottom: 12, color: T.textPrimary }}>
+                {en ? 'Move to folder' : 'Pindahkan ke folder'}
+              </Text>
+              <ScrollView>
+                <TouchableOpacity
+                  style={styles.folderPickRow}
+                  onPress={() => { setFolderId(null); setFolderPickerVisible(false); }}
+                >
+                  <Ionicons name={folderId === null ? 'radio-button-on' : 'radio-button-off'} size={20} color={folderId === null ? T.primary : T.textMuted} />
+                  <Text style={styles.folderPickText}>{en ? 'No folder' : 'Tanpa folder'}</Text>
+                </TouchableOpacity>
+                {flattenFolders(folders).map((f) => (
+                  <TouchableOpacity
+                    key={f.id}
+                    style={[styles.folderPickRow, { paddingLeft: f.depth * 20 }]}
+                    onPress={() => { setFolderId(f.id); setFolderPickerVisible(false); }}
+                  >
+                    <Ionicons name={folderId === f.id ? 'radio-button-on' : 'radio-button-off'} size={20} color={folderId === f.id ? T.primary : T.textMuted} />
+                    <Ionicons name="folder-outline" size={18} color={T.textSecondary} />
+                    <Text style={styles.folderPickText} numberOfLines={1}>{f.name}</Text>
+                  </TouchableOpacity>
+                ))}
+              </ScrollView>
+            </View>
+          </TouchableOpacity>
+        </Modal>
+
+        {/* MODAL CHECKLIST */}
+        <Modal visible={checklistVisible} transparent animationType="slide">
+          <TouchableOpacity style={styles.modalOverlayBottom} onPress={() => setChecklistVisible(false)}>
+            <View style={[styles.bottomSheet, { paddingHorizontal: 20 }]}>
+              <Text style={{ fontSize: 16, fontWeight: 'bold', marginBottom: 16 }}>{t('editor.addChecklist')}</Text>
+              <View style={styles.addChecklistRow}>
+                <TextInput
+                  style={styles.addChecklistInput}
+                  placeholder={t('editor.newItem')}
+                  value={newChecklistText}
+                  onChangeText={setNewChecklistText}
+                  onSubmitEditing={addChecklistItem}
+                />
+                <TouchableOpacity onPress={addChecklistItem} style={{ padding: 10 }}>
+                  <Ionicons name="add-circle" size={28} color={T.primary} />
+                </TouchableOpacity>
+              </View>
+            </View>
+          </TouchableOpacity>
+        </Modal>
+
       </View>
     </KeyboardAvoidingView>
   );
 }
 
-const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: '#FFFFFF' },
+const makeStyles = (T) => ({
+  screen: { flex: 1 },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    gap: 6,
+    justifyContent: 'space-between',
+    paddingHorizontal: 20,
+    paddingVertical: 12,
   },
   iconButton: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    alignItems: 'center',
-    justifyContent: 'center',
+    width: 40, height: 40, borderRadius: 20,
+    backgroundColor: 'rgba(0,0,0,0.05)',
+    alignItems: 'center', justifyContent: 'center',
   },
-  titleInput: {
-    flex: 1,
-    fontSize: 16,
-    fontWeight: '700',
-    color: '#3A2E5C',
-    marginHorizontal: 4,
-  },
-  uploadStatusText: {
-    fontSize: 11,
-    color: '#8B6FD1',
-    paddingHorizontal: 20,
-    marginBottom: 6,
-  },
-  tagInputWrapper: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    backgroundColor: '#F8F5FF',
-    marginHorizontal: 20,
-    paddingHorizontal: 14,
-    paddingVertical: 9,
-    borderRadius: 14,
-    marginBottom: 10,
-  },
-  tagInput: {
-    flex: 1,
-    fontSize: 12,
-    color: '#5B4A82',
-  },
-  categoryRow: { paddingHorizontal: 20, gap: 8, marginBottom: 10 },
-  categoryChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    backgroundColor: '#F8F5FF',
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: 14,
-  },
-  categoryDot: { width: 7, height: 7, borderRadius: 4 },
-  categoryChipText: { fontSize: 12, fontWeight: '600', color: '#8C7FAE' },
-  categoryChipTextActive: { color: '#fff' },
-  checklistSection: { paddingHorizontal: 20, marginBottom: 10 },
-  checklistEditRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 8 },
-  checklistCheckbox: {
-    width: 18,
-    height: 18,
-    borderRadius: 5,
-    borderWidth: 2,
-    borderColor: '#C6B8E8',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  checklistCheckboxDone: { backgroundColor: '#8B6FD1', borderColor: '#8B6FD1' },
-  checklistEditText: { flex: 1, fontSize: 13, color: '#3A2E5C' },
-  checklistEditTextDone: { textDecorationLine: 'line-through', color: '#B3A6D9' },
-  addChecklistRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    backgroundColor: '#F8F5FF',
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 12,
-  },
-  addChecklistInput: { flex: 1, fontSize: 12, color: '#5B4A82' },
-  metaRow: {
+  scrollContent: { paddingHorizontal: 20, paddingTop: 16, paddingBottom: 100 },
+  titleInput: { fontSize: T.fs(28), fontWeight: '800', color: T.textPrimary, padding: 0, marginBottom: 8 },
+  metaRow: { flexDirection: 'row', marginBottom: 24 },
+  metaText: { fontSize: T.fs(13), color: T.textMuted, fontWeight: '500' },
+  editorWrapper: { flex: 1, minHeight: 400 },
+  editor: { flex: 1 },
+
+  bottomToolbar: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    paddingHorizontal: 20,
-    marginBottom: 10,
-  },
-  colorRowWrapper: {
-    flexDirection: 'row',
-    gap: 10,
-    backgroundColor: '#F8F5FF',
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 20,
-  },
-  colorDot: {
-    width: 24,
-    height: 24,
-    borderRadius: 12,
-    borderWidth: 1.5,
-    borderColor: 'rgba(139,111,209,0.3)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  colorDotActive: { borderWidth: 2, borderColor: '#8B6FD1' },
-  markdownRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  markdownLabel: { fontSize: 12, color: '#A794D1', fontWeight: '500' },
-  toggle: {
-    width: 40,
-    height: 24,
-    borderRadius: 12,
-    backgroundColor: '#E6DAF7',
-    padding: 2,
-    justifyContent: 'center',
-  },
-  toggleOn: { backgroundColor: '#8B6FD1' },
-  toggleKnob: { width: 20, height: 20, borderRadius: 10, backgroundColor: '#fff' },
-  toggleKnobOn: { alignSelf: 'flex-end' },
-  attachmentRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-    paddingHorizontal: 20,
-    marginBottom: 10,
-  },
-  attachmentChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    backgroundColor: '#F3EBFF',
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 12,
-    maxWidth: 160,
-  },
-  attachmentChipText: { fontSize: 11, color: '#5B4A82', flexShrink: 1 },
-  editorWrapper: {
-    flex: 1,
-    marginHorizontal: 20,
-    marginBottom: 10,
-    borderRadius: 20,
-    overflow: 'hidden',
-    borderWidth: 1,
-    borderColor: 'rgba(139,111,209,0.12)',
-    shadowColor: '#8B6FD1',
-    shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.1,
-    shadowRadius: 8,
-    elevation: 2,
-  },
-  editor: { flex: 1 },
-  toolbar: {
-    backgroundColor: '#fff',
+    paddingHorizontal: 24,
+    paddingTop: 12,
+    backgroundColor: T.surface,
     borderTopWidth: 1,
-    borderTopColor: '#EDE4FA',
-    height: 46,
+    borderTopColor: T.borderSoft,
   },
-  extraToolbarRow: {
-    flexDirection: 'row',
-    justifyContent: 'center',
-    gap: 20,
-    backgroundColor: '#fff',
-    paddingTop: 8,
+  toolBtn: { padding: 8 },
+
+  // MODAL STYLES
+  modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.3)', justifyContent: 'center', alignItems: 'center' },
+  modalOverlayBottom: { flex: 1, backgroundColor: 'rgba(0,0,0,0.4)', justifyContent: 'flex-end' },
+  
+  textMenuCard: {
+    backgroundColor: T.surface,
+    borderRadius: RADIUS.lg,
+    padding: 16,
+    width: 280,
+    ...SHADOW.card,
   },
-  extraIconButton: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    backgroundColor: '#F3EBFF',
-    alignItems: 'center',
-    justifyContent: 'center',
+  textMenuRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 8 },
+  textMenuDivider: { height: 1, backgroundColor: T.borderSoft, marginVertical: 12 },
+  menuIcon: { fontSize: T.fs(20), fontWeight: '700', color: T.textPrimary },
+  
+  bottomSheet: {
+    backgroundColor: T.surface,
+    borderTopLeftRadius: RADIUS.xl,
+    borderTopRightRadius: RADIUS.xl,
+    padding: 24,
+    paddingBottom: 40,
   },
-  extraIconButtonRecording: { backgroundColor: '#E05C5C' },
+  sheetItem: { flexDirection: 'row', alignItems: 'center', paddingVertical: 16, gap: 16 },
+  sheetText: { fontSize: T.fs(16), color: T.textPrimary, fontWeight: '500' },
+
+  menuListItem: { paddingVertical: 14 },
+  menuListText: { fontSize: T.fs(15), color: T.textPrimary, fontWeight: '500' },
+  folderPickRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 12 },
+  folderPickText: { flex: 1, fontSize: T.fs(15), color: T.textPrimary, fontWeight: '500' },
+
+  bgOption: { width: 60, height: 80, borderRadius: RADIUS.md, marginRight: 12, borderWidth: 1, borderColor: T.border },
+
+  checklistRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 10 },
+  checklistText: { fontSize: T.fs(16), color: T.textPrimary, flex: 1 },
+  addChecklistRow: { flexDirection: 'row', alignItems: 'center', backgroundColor: T.bgSubtle, borderRadius: RADIUS.md, paddingHorizontal: 16 },
+  addChecklistInput: { flex: 1, paddingVertical: 12, fontSize: T.fs(16), color: T.textPrimary },
+  attachmentChip: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: T.bgSubtle, padding: 12, borderRadius: RADIUS.md, marginBottom: 8 },
 });

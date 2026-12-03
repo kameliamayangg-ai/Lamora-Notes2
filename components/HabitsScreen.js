@@ -3,6 +3,10 @@ import { View, Text, StyleSheet, ScrollView, TouchableOpacity } from 'react-nati
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { supabase } from '../lib/supabase';
+import { RADIUS, SHADOW } from '../lib/theme';
+import { useTheme, useThemedStyles } from '../lib/settings';
+import { useT, useLocale } from '../lib/i18n';
+import { usePremium, isOverLimit, showLimitAlert } from '../lib/premium';
 import {
   fetchHabitsWithWeekStatus,
   toggleHabitLog,
@@ -18,10 +22,15 @@ function toDateString(d) {
 }
 
 export default function HabitsScreen({ onNavigate }) {
+  const T = useTheme();
+  const t = useT();
+  const styles = useThemedStyles(makeStyles);
   const insets = useSafeAreaInsets();
   const [habits, setHabits] = useState([]);
   const [streaks, setStreaks] = useState({});
   const [loading, setLoading] = useState(true);
+  const locale = useLocale();
+  const { isPremium } = usePremium();
   const todayStr = toDateString(new Date());
   const todayIndex = (new Date().getDay() + 6) % 7; // 0 = Senin
 
@@ -65,27 +74,37 @@ export default function HabitsScreen({ onNavigate }) {
   return (
     <View style={[styles.screen, { paddingTop: insets.top }]}>
       <View style={styles.header}>
-        <TouchableOpacity onPress={() => onNavigate && onNavigate('Home')} activeOpacity={0.7}>
-          <Ionicons name="arrow-back" size={22} color="#3A2E5C" />
+        <TouchableOpacity onPress={() => onNavigate && onNavigate('Home')} activeOpacity={0.7} style={styles.iconButton}>
+          <Ionicons name="arrow-back" size={24} color={T.textPrimary} />
         </TouchableOpacity>
-        <Text style={styles.headerTitle}>Kebiasaan</Text>
+        <Text style={styles.headerTitle}>{t('habits.title')}</Text>
         <TouchableOpacity
           style={styles.addButton}
-          activeOpacity={0.7}
-          onPress={() => onNavigate && onNavigate('CreateHabit')}
+          activeOpacity={0.8}
+          onPress={() => {
+            if (isOverLimit(isPremium, 'habits', habits.length)) {
+              showLimitAlert({
+                key: 'habits',
+                locale,
+                onUpgrade: () => onNavigate && onNavigate('SettingsSubscription'),
+              });
+              return;
+            }
+            onNavigate && onNavigate('CreateHabit');
+          }}
         >
-          <Ionicons name="add" size={20} color="#fff" />
+          <Ionicons name="add" size={24} color="#fff" />
         </TouchableOpacity>
       </View>
 
       <ScrollView contentContainerStyle={styles.container} showsVerticalScrollIndicator={false}>
-        <Text style={styles.greetingTitle}>Halo, Belajar Apa Hari Ini?</Text>
-        <Text style={styles.greetingSubtitle}>Pantau konsistensi belajarmu di Lamora</Text>
+        <Text style={styles.greetingTitle}>{t('habits.greeting')}</Text>
+        <Text style={styles.greetingSubtitle}>{t('habits.greetingSub')}</Text>
 
         {!loading && habits.length === 0 && (
           <View style={styles.emptyState}>
-            <Ionicons name="sparkles-outline" size={28} color="#B3A6D9" />
-            <Text style={styles.emptyText}>Belum ada kebiasaan. Tambah yang pertama, yuk!</Text>
+            <Ionicons name="sparkles-outline" size={48} color={T.border} />
+            <Text style={styles.emptyText}>{t('habits.empty')}</Text>
           </View>
         )}
 
@@ -102,11 +121,11 @@ export default function HabitsScreen({ onNavigate }) {
             >
               <View style={styles.habitTopRow}>
                 <View style={styles.habitIconWrapper}>
-                  <Ionicons name={habit.icon || 'sparkles-outline'} size={18} color="#8B6FD1" />
+                  <Ionicons name={habit.icon || 'sparkles-outline'} size={20} color={T.primary} />
                 </View>
                 <Text style={styles.habitTitle}>{habit.title}</Text>
                 <View style={styles.streakBadge}>
-                  <Text style={styles.streakText}>🔥 {streaks[habit.id] ?? 0} hari</Text>
+                  <Text style={styles.streakText}>{t('habits.streak', { n: streaks[habit.id] ?? 0 })}</Text>
                 </View>
               </View>
 
@@ -126,13 +145,14 @@ export default function HabitsScreen({ onNavigate }) {
                         styles.dayCircle,
                         isDone && styles.dayCircleDone,
                         isToday && styles.dayCircleToday,
+                        isFuture && { opacity: 0.3 }
                       ]}
                       activeOpacity={0.7}
                       disabled={isFuture}
                       onPress={() => handleToggleDay(habit, idx)}
                     >
                       <Text style={[styles.dayCircleText, isDone && styles.dayCircleTextDone]}>
-                        {label}
+                        {t('weekdayShort.' + idx)}
                       </Text>
                     </TouchableOpacity>
                   );
@@ -146,79 +166,79 @@ export default function HabitsScreen({ onNavigate }) {
   );
 }
 
-const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: '#F3EBFF' },
+const makeStyles = (T) => ({
+  screen: { flex: 1, backgroundColor: T.bg },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 20,
-    paddingVertical: 12,
+    paddingVertical: 16,
   },
-  headerTitle: { fontSize: 16, fontWeight: '700', color: '#3A2E5C' },
+  iconButton: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center', backgroundColor: T.bgSubtle },
+  headerTitle: { fontSize: T.fs(18), fontWeight: '800', color: T.textPrimary },
   addButton: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    backgroundColor: '#8B6FD1',
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: T.primary,
     alignItems: 'center',
     justifyContent: 'center',
+    ...SHADOW.card,
   },
 
-  container: { paddingHorizontal: 20, paddingBottom: 30 },
-  greetingTitle: { fontSize: 20, fontWeight: '800', color: '#3A2E5C', marginTop: 8 },
-  greetingSubtitle: { fontSize: 13, color: '#A794D1', marginTop: 4, marginBottom: 20 },
+  container: { paddingHorizontal: 20, paddingBottom: 40 },
+  greetingTitle: { fontSize: T.fs(22), fontWeight: '800', color: T.textPrimary, marginTop: 8 },
+  greetingSubtitle: { fontSize: T.fs(14), color: T.textSecondary, marginTop: 4, marginBottom: 24 },
 
-  emptyState: { alignItems: 'center', paddingVertical: 40, gap: 10 },
-  emptyText: { fontSize: 13, color: '#A794D1', textAlign: 'center' },
+  emptyState: { alignItems: 'center', paddingVertical: 40, gap: 12 },
+  emptyText: { fontSize: T.fs(14), color: T.textSecondary, textAlign: 'center' },
 
   habitCard: {
-    backgroundColor: '#fff',
-    borderRadius: 18,
-    padding: 16,
-    marginBottom: 14,
-    shadowColor: '#8B6FD1',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.1,
-    shadowRadius: 6,
-    elevation: 2,
+    backgroundColor: T.surface,
+    borderRadius: RADIUS.lg,
+    padding: 20,
+    marginBottom: 16,
+    borderWidth: 1,
+    borderColor: T.borderSoft,
+    ...SHADOW.card,
   },
-  habitTopRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 12 },
+  habitTopRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 16 },
   habitIconWrapper: {
-    width: 34,
-    height: 34,
-    borderRadius: 10,
-    backgroundColor: '#EDE4FA',
+    width: 40,
+    height: 40,
+    borderRadius: 12,
+    backgroundColor: T.primarySoft,
     alignItems: 'center',
     justifyContent: 'center',
-    marginRight: 10,
+    marginRight: 12,
   },
-  habitTitle: { flex: 1, fontSize: 14, fontWeight: '700', color: '#3A2E5C' },
-  streakBadge: { backgroundColor: '#FCEFE3', borderRadius: 10, paddingHorizontal: 8, paddingVertical: 3 },
-  streakText: { fontSize: 11, fontWeight: '700', color: '#B8792F' },
+  habitTitle: { flex: 1, fontSize: T.fs(16), fontWeight: '700', color: T.textPrimary },
+  streakBadge: { backgroundColor: T.warningSoft, borderRadius: RADIUS.pill, paddingHorizontal: 10, paddingVertical: 4 },
+  streakText: { fontSize: T.fs(12), fontWeight: '700', color: T.warning },
 
   progressTrack: {
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: '#EDE4FA',
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: T.bgSubtle,
     overflow: 'hidden',
-    marginBottom: 12,
+    marginBottom: 16,
   },
-  progressFill: { height: '100%', borderRadius: 3, backgroundColor: '#8B6FD1' },
+  progressFill: { height: '100%', borderRadius: 4, backgroundColor: T.primary },
 
   dayRow: { flexDirection: 'row', justifyContent: 'space-between' },
   dayCircle: {
-    width: 30,
-    height: 30,
-    borderRadius: 15,
-    backgroundColor: '#F3EBFF',
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: T.bgSubtle,
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 1.5,
     borderColor: 'transparent',
   },
-  dayCircleDone: { backgroundColor: '#8B6FD1' },
-  dayCircleToday: { borderColor: '#8B6FD1' },
-  dayCircleText: { fontSize: 11, fontWeight: '700', color: '#B3A6D9' },
+  dayCircleDone: { backgroundColor: T.primary, ...SHADOW.card },
+  dayCircleToday: { borderColor: T.primary },
+  dayCircleText: { fontSize: T.fs(12), fontWeight: '700', color: T.textMuted },
   dayCircleTextDone: { color: '#fff' },
 });

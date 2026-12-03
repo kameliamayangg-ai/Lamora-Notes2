@@ -13,30 +13,26 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { chatWithAI } from '../lib/ai';
-
-// Warna dasar tema Lamora (sama dengan HomeScreen)
-const COLORS = {
-  primary: '#8B6FD1',
-  primaryLight: '#EDE4FA',
-  background: '#F3EBFF',
-  bubbleUser: '#8B6FD1',
-  bubbleAI: '#FFFFFF',
-  textDark: '#3A2E5C',
-  textLight: '#A794D1',
-  border: '#EDE4FA',
-};
+import { RADIUS, SHADOW } from '../lib/theme';
+import { useTheme, useThemedStyles } from '../lib/settings';
+import { useT, useLocale } from '../lib/i18n';
+import { showLimitAlert } from '../lib/premium';
 
 let idCounter = 0;
 const nextId = () => `msg-${Date.now()}-${idCounter++}`;
 
 export default function ChatScreen({ onNavigate }) {
+  const T = useTheme();
+  const t = useT();
+  const styles = useThemedStyles(makeStyles);
   const insets = useSafeAreaInsets();
+  const locale = useLocale();
   const [messages, setMessages] = useState([
     {
       id: nextId(),
       role: 'assistant',
       content:
-        'Halo! 👋 Aku siap membantumu mengolah catatan, membuat ringkasan, atau menjawab pertanyaan risetmu hari ini. Mau mulai dari mana?',
+        t('chat.welcome'),
     },
   ]);
   const [input, setInput] = useState('');
@@ -59,11 +55,11 @@ export default function ChatScreen({ onNavigate }) {
       scrollToBottom();
 
       try {
-        // Riwayat chat untuk konteks (maks 10 pesan terakhir, tanpa pesan sambutan)
         const history = messages
           .slice(-10)
           .map(({ role, content }) => ({ role, content }));
 
+        // Kuota harian paket gratis dihitung di server (Worker), bukan di sini.
         const reply = await chatWithAI(text, history);
 
         setMessages((prev) => [
@@ -71,27 +67,38 @@ export default function ChatScreen({ onNavigate }) {
           { id: nextId(), role: 'assistant', content: reply },
         ]);
       } catch (error) {
-        setMessages((prev) => [
-          ...prev,
-          {
-            id: nextId(),
-            role: 'assistant',
-            content:
-              'Maaf, aku sedang tidak bisa merespons. Coba lagi sebentar lagi ya. 🙏',
-            isError: true,
-          },
-        ]);
+        if (error?.quota) {
+          // Kuota harian habis: batalkan pesan ini, kembalikan teksnya ke kolom input
+          setMessages((prev) => prev.filter((m) => m.id !== userMsg.id));
+          setInput(text);
+          showLimitAlert({
+            key: 'aiChatPerDay',
+            locale,
+            onUpgrade: () => onNavigate && onNavigate('SettingsSubscription'),
+          });
+        } else {
+          setMessages((prev) => [
+            ...prev,
+            {
+              id: nextId(),
+              role: 'assistant',
+              content:
+                t('chat.error'),
+              isError: true,
+            },
+          ]);
+        }
       } finally {
         setIsTyping(false);
         scrollToBottom();
       }
     },
-    [input, isTyping, messages]
+    [input, isTyping, messages, t, locale, onNavigate]
   );
 
   const quickActions = [
-    { label: '💡 Ringkas poin penting rapat', prompt: 'Ringkas poin penting dari catatan rapat terbaru saya.' },
-    { label: '📝 Buat draf email tindak lanjut', prompt: 'Buatkan draf email tindak lanjut dari hasil rapat terakhir.' },
+    { label: t('chat.qa1'), prompt: t('chat.qa1Prompt') },
+    { label: t('chat.qa2'), prompt: t('chat.qa2Prompt') },
   ];
 
   const renderMessage = ({ item }) => {
@@ -102,7 +109,7 @@ export default function ChatScreen({ onNavigate }) {
           style={[
             styles.bubble,
             isUser ? styles.bubbleUser : styles.bubbleAI,
-            item.isError && styles.bubbleErrorBorder,
+            item.isError && { borderColor: T.danger, borderWidth: 1 },
           ]}
         >
           <Text style={isUser ? styles.textUser : styles.textAI}>{item.content}</Text>
@@ -112,17 +119,17 @@ export default function ChatScreen({ onNavigate }) {
   };
 
   return (
-    <View style={[styles.container, { paddingTop: insets.top }]}>
-      {/* Header */}
-      <View style={styles.header}>
-        <TouchableOpacity onPress={() => onNavigate && onNavigate('Home')} activeOpacity={0.7}>
-          <Ionicons name="arrow-back" size={22} color={COLORS.textDark} />
+    <View style={styles.container}>
+      {/* Header dengan safe area yang diperbaiki */}
+      <View style={[styles.header, { paddingTop: insets.top + 10 }]}>
+        <TouchableOpacity onPress={() => onNavigate && onNavigate('Home')} activeOpacity={0.7} style={styles.iconButton}>
+          <Ionicons name="arrow-back" size={24} color={T.textPrimary} />
         </TouchableOpacity>
         <View style={styles.headerCenter}>
           <Text style={styles.headerTitle}>Lamora AI</Text>
-          <Text style={styles.headerSubtitle}>● Asisten Produktivitas & Riset</Text>
+          <Text style={styles.headerSubtitle}>{t('chat.subtitle')}</Text>
         </View>
-        <View style={{ width: 22 }} />
+        <View style={{ width: 40 }} />
       </View>
 
       <KeyboardAvoidingView
@@ -141,12 +148,12 @@ export default function ChatScreen({ onNavigate }) {
 
         {isTyping && (
           <View style={styles.typingRow}>
-            <ActivityIndicator size="small" color={COLORS.primary} />
-            <Text style={styles.typingText}>Lamora AI sedang mengetik...</Text>
+            <ActivityIndicator size="small" color={T.primary} />
+            <Text style={styles.typingText}>{t('chat.typing')}</Text>
           </View>
         )}
 
-        {/* Quick actions - tampil hanya di awal percakapan */}
+        {/* Quick actions */}
         {messages.length <= 1 && (
           <View style={styles.quickActionsRow}>
             {quickActions.map((qa) => (
@@ -163,23 +170,23 @@ export default function ChatScreen({ onNavigate }) {
         )}
 
         {/* Input bar */}
-        <View style={[styles.inputBar, { paddingBottom: Math.max(insets.bottom, 12) }]}>
+        <View style={[styles.inputBar, { paddingBottom: Math.max(insets.bottom, 16) }]}>
           <TextInput
             style={styles.input}
-            placeholder="Tanyakan apa saja ke Lamora..."
-            placeholderTextColor={COLORS.textLight}
+            placeholder={t('chat.placeholder')}
+            placeholderTextColor={T.textMuted}
             value={input}
             onChangeText={setInput}
             multiline
             editable={!isTyping}
           />
           <TouchableOpacity
-            style={[styles.sendButton, (!input.trim() || isTyping) && styles.sendButtonDisabled]}
+            style={[styles.sendButton, (!input.trim() || isTyping) && { opacity: 0.4 }]}
             onPress={() => sendMessage()}
             disabled={!input.trim() || isTyping}
-            activeOpacity={0.7}
+            activeOpacity={0.8}
           >
-            <Ionicons name="arrow-up" size={18} color="#fff" />
+            <Ionicons name="arrow-up" size={20} color="#fff" />
           </TouchableOpacity>
         </View>
       </KeyboardAvoidingView>
@@ -187,96 +194,110 @@ export default function ChatScreen({ onNavigate }) {
   );
 }
 
-const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: COLORS.background },
+const makeStyles = (T) => ({
+  container: { flex: 1, backgroundColor: T.bgSubtle },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    backgroundColor: '#FFFFFF',
+    paddingHorizontal: 20,
+    paddingBottom: 12,
+    backgroundColor: T.surface,
     borderBottomWidth: 1,
-    borderBottomColor: COLORS.border,
+    borderBottomColor: T.borderSoft,
+  },
+  iconButton: { 
+    width: 40, 
+    height: 40, 
+    borderRadius: 20, 
+    alignItems: 'center', 
+    justifyContent: 'center' 
   },
   headerCenter: { alignItems: 'center' },
-  headerTitle: { fontSize: 16, fontWeight: '700', color: COLORS.textDark },
-  headerSubtitle: { fontSize: 12, color: COLORS.primary, marginTop: 2 },
+  headerTitle: { fontSize: T.fs(18), fontWeight: '800', color: T.textPrimary },
+  headerSubtitle: { fontSize: T.fs(12), color: T.primary, fontWeight: '600', marginTop: 2 },
 
-  chatList: { padding: 16, paddingBottom: 8 },
-  bubbleRow: { marginBottom: 12, flexDirection: 'row' },
+  chatList: { padding: 20, paddingBottom: 10 },
+  bubbleRow: { marginBottom: 16, flexDirection: 'row' },
   bubbleRowUser: { justifyContent: 'flex-end' },
   bubbleRowAI: { justifyContent: 'flex-start' },
   bubble: {
-    maxWidth: '80%',
-    borderRadius: 16,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
+    maxWidth: '85%',
+    borderRadius: RADIUS.lg,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
   },
   bubbleUser: {
-    backgroundColor: COLORS.bubbleUser,
+    backgroundColor: T.primary,
     borderBottomRightRadius: 4,
+    ...SHADOW.card,
   },
   bubbleAI: {
-    backgroundColor: COLORS.bubbleAI,
+    backgroundColor: T.surface,
     borderBottomLeftRadius: 4,
     borderWidth: 1,
-    borderColor: COLORS.border,
+    borderColor: T.borderSoft,
+    ...SHADOW.card,
   },
-  bubbleErrorBorder: { borderColor: '#F5A3A3' },
-  textUser: { color: '#FFFFFF', fontSize: 15, lineHeight: 21 },
-  textAI: { color: COLORS.textDark, fontSize: 15, lineHeight: 21 },
+  textUser: { color: '#FFFFFF', fontSize: T.fs(15), lineHeight: T.fs(22) },
+  textAI: { color: T.textPrimary, fontSize: T.fs(15), lineHeight: T.fs(22) },
 
   typingRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 16,
-    paddingBottom: 8,
+    paddingHorizontal: 20,
+    paddingBottom: 12,
     gap: 8,
   },
-  typingText: { fontSize: 12, color: COLORS.textLight, marginLeft: 6 },
+  typingText: { fontSize: T.fs(13), color: T.textSecondary, marginLeft: 6 },
 
   quickActionsRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    paddingHorizontal: 16,
-    paddingBottom: 8,
-    gap: 8,
+    paddingHorizontal: 20,
+    paddingBottom: 12,
+    gap: 10,
   },
   quickActionChip: {
-    backgroundColor: COLORS.primaryLight,
-    borderRadius: 20,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
+    backgroundColor: T.surface,
+    borderWidth: 1,
+    borderColor: T.border,
+    borderRadius: RADIUS.pill,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
   },
-  quickActionText: { color: COLORS.primary, fontSize: 12, fontWeight: '600' },
+  quickActionText: { color: T.primary, fontSize: T.fs(13), fontWeight: '600' },
 
   inputBar: {
     flexDirection: 'row',
     alignItems: 'flex-end',
-    padding: 12,
-    backgroundColor: '#FFFFFF',
+    paddingHorizontal: 20,
+    paddingTop: 12,
+    backgroundColor: T.surface,
     borderTopWidth: 1,
-    borderTopColor: COLORS.border,
-    gap: 8,
+    borderTopColor: T.borderSoft,
+    gap: 12,
   },
   input: {
     flex: 1,
-    backgroundColor: COLORS.background,
-    borderRadius: 20,
+    backgroundColor: T.bgSubtle,
+    borderRadius: RADIUS.xl,
     paddingHorizontal: 16,
-    paddingVertical: 10,
-    fontSize: 15,
-    color: COLORS.textDark,
-    maxHeight: 100,
+    paddingTop: 14,
+    paddingBottom: 14,
+    fontSize: T.fs(15),
+    color: T.textPrimary,
+    maxHeight: 120,
+    borderWidth: 1,
+    borderColor: T.borderSoft,
   },
   sendButton: {
-    backgroundColor: COLORS.primary,
-    width: 40,
-    height: 40,
-    borderRadius: 20,
+    backgroundColor: T.primary,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     alignItems: 'center',
     justifyContent: 'center',
+    ...SHADOW.card,
   },
-  sendButtonDisabled: { opacity: 0.4 },
 });

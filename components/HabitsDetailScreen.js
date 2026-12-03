@@ -4,12 +4,18 @@ import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Polyline, Circle, Line, Text as SvgText } from 'react-native-svg';
 import { fetchHabitDetail, WEEKDAY_LABELS } from '../lib/habits';
+import { RADIUS, SHADOW } from '../lib/theme';
+import { useTheme, useThemedStyles } from '../lib/settings';
+import { useT } from '../lib/i18n';
 
 const CHART_WIDTH = 300;
 const CHART_HEIGHT = 130;
 const CHART_MAX = 7; // maksimal 7 hari/minggu
 
 export default function HabitDetailScreen({ habitId, onNavigate }) {
+  const T = useTheme();
+  const t = useT();
+  const styles = useThemedStyles(makeStyles);
   const insets = useSafeAreaInsets();
   const [detail, setDetail] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -30,19 +36,19 @@ export default function HabitDetailScreen({ habitId, onNavigate }) {
     return (
       <View style={[styles.screen, { paddingTop: insets.top }]}>
         <View style={styles.header}>
-          <TouchableOpacity onPress={() => onNavigate && onNavigate('Habits')} activeOpacity={0.7}>
-            <Ionicons name="arrow-back" size={22} color="#3A2E5C" />
+          <TouchableOpacity onPress={() => onNavigate && onNavigate('Habits')} activeOpacity={0.7} style={styles.iconButton}>
+            <Ionicons name="arrow-back" size={24} color={T.textPrimary} />
           </TouchableOpacity>
-          <Text style={styles.headerTitle}>Memuat...</Text>
-          <View style={{ width: 22 }} />
+          <Text style={styles.headerTitle}>{t('detail.loading')}</Text>
+          <View style={{ width: 40 }} />
         </View>
       </View>
     );
   }
 
-  const { habit, grid, weeklyHistory, consistency, bestWeekdayName } = detail;
+  const { habit, grid, weeklyHistory, consistency, bestWeekdayIndex } = detail;
 
-  // Titik-titik grafik garis (dibalik supaya urut minggu 1 -> minggu 4)
+  // Titik-titik grafik garis
   const points = weeklyHistory
     .map((value, i) => {
       const x = (i / (weeklyHistory.length - 1)) * (CHART_WIDTH - 20) + 10;
@@ -54,20 +60,18 @@ export default function HabitDetailScreen({ habitId, onNavigate }) {
   return (
     <View style={[styles.screen, { paddingTop: insets.top }]}>
       <View style={styles.header}>
-        <TouchableOpacity onPress={() => onNavigate && onNavigate('Habits')} activeOpacity={0.7}>
-          <Ionicons name="arrow-back" size={22} color="#3A2E5C" />
+        <TouchableOpacity onPress={() => onNavigate && onNavigate('Habits')} activeOpacity={0.7} style={styles.iconButton}>
+          <Ionicons name="arrow-back" size={24} color={T.textPrimary} />
         </TouchableOpacity>
         <Text style={styles.headerTitle} numberOfLines={1}>{habit.title}</Text>
-        <TouchableOpacity activeOpacity={0.7}>
-          <Ionicons name="ellipsis-horizontal" size={20} color="#3A2E5C" />
-        </TouchableOpacity>
+        <View style={{ width: 40 }} />
       </View>
 
       <ScrollView contentContainerStyle={styles.container} showsVerticalScrollIndicator={false}>
         {/* Kartu Konsistensi */}
         <View style={styles.card}>
           <View style={styles.consistencyTopRow}>
-            <Text style={styles.cardLabel}>Konsistensi</Text>
+            <Text style={styles.cardLabel}>{t('detail.consistency')}</Text>
             <Text style={styles.consistencyValue}>{consistency}%</Text>
           </View>
           <View style={styles.progressTrack}>
@@ -77,49 +81,52 @@ export default function HabitDetailScreen({ habitId, onNavigate }) {
 
         {/* Kartu Riwayat 4 Minggu */}
         <View style={styles.card}>
-          <Text style={styles.cardLabel}>Riwayat 4 Minggu</Text>
-          <Svg width={CHART_WIDTH} height={CHART_HEIGHT} style={{ marginTop: 8 }}>
-            {[3, 5, 7].map((mark) => {
-              const y = CHART_HEIGHT - (mark / CHART_MAX) * (CHART_HEIGHT - 20) - 10;
-              return (
-                <Line
-                  key={mark}
-                  x1={28}
-                  y1={y}
-                  x2={CHART_WIDTH}
-                  y2={y}
-                  stroke="#EDE4FA"
-                  strokeWidth={1}
-                />
-              );
-            })}
-            {[3, 5, 7].map((mark) => {
-              const y = CHART_HEIGHT - (mark / CHART_MAX) * (CHART_HEIGHT - 20) - 10;
-              return (
-                <SvgText key={`label-${mark}`} x={0} y={y + 4} fontSize={10} fill="#A794D1">
-                  {mark} hari
-                </SvgText>
-              );
-            })}
-            <Polyline points={points} fill="none" stroke="#8B6FD1" strokeWidth={2.5} />
-            {weeklyHistory.map((value, i) => {
-              const x = (i / (weeklyHistory.length - 1)) * (CHART_WIDTH - 20) + 10;
-              const y = CHART_HEIGHT - (value / CHART_MAX) * (CHART_HEIGHT - 20) - 10;
-              return <Circle key={i} cx={x} cy={y} r={4} fill="#8B6FD1" />;
-            })}
-          </Svg>
+          <Text style={styles.cardLabel}>{t('detail.history')}</Text>
+          <View style={{ alignItems: 'center', marginTop: 16 }}>
+            <Svg width={CHART_WIDTH} height={CHART_HEIGHT}>
+              {[3, 5, 7].map((mark) => {
+                const y = CHART_HEIGHT - (mark / CHART_MAX) * (CHART_HEIGHT - 20) - 10;
+                return (
+                  <Line
+                    key={mark}
+                    x1={28}
+                    y1={y}
+                    x2={CHART_WIDTH}
+                    y2={y}
+                    stroke={T.bgSubtle}
+                    strokeWidth={1}
+                  />
+                );
+              })}
+              {[3, 5, 7].map((mark) => {
+                const y = CHART_HEIGHT - (mark / CHART_MAX) * (CHART_HEIGHT - 20) - 10;
+                return (
+                  <SvgText key={`label-${mark}`} x={0} y={y + 4} fontSize={11} fill={T.textMuted} fontWeight="bold">
+                    {mark}
+                  </SvgText>
+                );
+              })}
+              <Polyline points={points} fill="none" stroke={T.primary} strokeWidth={3} />
+              {weeklyHistory.map((value, i) => {
+                const x = (i / (weeklyHistory.length - 1)) * (CHART_WIDTH - 20) + 10;
+                const y = CHART_HEIGHT - (value / CHART_MAX) * (CHART_HEIGHT - 20) - 10;
+                return <Circle key={i} cx={x} cy={y} r={5} fill={T.surface} stroke={T.primary} strokeWidth={3} />;
+              })}
+            </Svg>
+          </View>
           <View style={styles.weekLabelsRow}>
             {weeklyHistory.map((_, i) => (
-              <Text key={i} style={styles.weekLabel}>Minggu {i + 1}</Text>
+              <Text key={i} style={styles.weekLabel}>{t('detail.week', { n: i + 1 })}</Text>
             ))}
           </View>
         </View>
 
         {/* Grid Kalender */}
         <View style={styles.card}>
+          <Text style={styles.cardLabel}>{t('detail.today')}</Text>
           <View style={styles.gridHeaderRow}>
             {WEEKDAY_LABELS.map((label, idx) => (
-              <Text key={idx} style={styles.gridHeaderLabel}>{label}</Text>
+              <Text key={idx} style={styles.gridHeaderLabel}>{t('weekdayShort.' + idx)}</Text>
             ))}
           </View>
           {grid.map((row, rowIdx) => (
@@ -132,7 +139,9 @@ export default function HabitDetailScreen({ habitId, onNavigate }) {
                     cell.completed && styles.gridCellDone,
                     cell.isFuture && styles.gridCellFuture,
                   ]}
-                />
+                >
+                  {cell.completed && <Ionicons name="checkmark" size={14} color="#fff" />}
+                </View>
               ))}
             </View>
           ))}
@@ -141,10 +150,10 @@ export default function HabitDetailScreen({ habitId, onNavigate }) {
         {/* Insight */}
         <View style={styles.insightCard}>
           <View style={styles.insightIconWrapper}>
-            <Ionicons name="sparkles" size={16} color="#8B6FD1" />
+            <Ionicons name="sparkles" size={20} color={T.warning} />
           </View>
           <Text style={styles.insightText}>
-            Kamu paling konsisten di hari {bestWeekdayName}, coba jadikan rutinitas tetap!
+            {t('detail.insightPre')}<Text style={{fontWeight: '700', color: T.textPrimary}}>{t('weekday.' + bestWeekdayIndex)}</Text>{t('detail.insightPost')}
           </Text>
         </View>
       </ScrollView>
@@ -152,67 +161,69 @@ export default function HabitDetailScreen({ habitId, onNavigate }) {
   );
 }
 
-const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: '#F3EBFF' },
+const makeStyles = (T) => ({
+  screen: { flex: 1, backgroundColor: T.bg },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 20,
-    paddingVertical: 12,
+    paddingVertical: 16,
   },
-  headerTitle: { flex: 1, textAlign: 'center', fontSize: 15, fontWeight: '700', color: '#3A2E5C', marginHorizontal: 8 },
+  iconButton: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center', backgroundColor: T.bgSubtle },
+  headerTitle: { flex: 1, textAlign: 'center', fontSize: T.fs(18), fontWeight: '800', color: T.textPrimary, marginHorizontal: 12 },
 
-  container: { paddingHorizontal: 20, paddingBottom: 30 },
-
+  container: { paddingHorizontal: 20, paddingBottom: 40 },
   card: {
-    backgroundColor: '#fff',
-    borderRadius: 18,
-    padding: 16,
-    marginBottom: 14,
-    shadowColor: '#8B6FD1',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.08,
-    shadowRadius: 6,
-    elevation: 2,
+    backgroundColor: T.surface,
+    borderRadius: RADIUS.lg,
+    padding: 20,
+    marginBottom: 16,
+    borderWidth: 1,
+    borderColor: T.borderSoft,
+    ...SHADOW.card,
   },
-  cardLabel: { fontSize: 13, fontWeight: '700', color: '#3A2E5C' },
+  cardLabel: { fontSize: T.fs(15), fontWeight: '800', color: T.textPrimary },
 
-  consistencyTopRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 },
-  consistencyValue: { fontSize: 16, fontWeight: '800', color: '#8B6FD1' },
-  progressTrack: { height: 8, borderRadius: 4, backgroundColor: '#EDE4FA', overflow: 'hidden' },
-  progressFill: { height: '100%', borderRadius: 4, backgroundColor: '#8B6FD1' },
+  consistencyTopRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 },
+  consistencyValue: { fontSize: T.fs(24), fontWeight: '800', color: T.primary },
+  progressTrack: { height: 10, borderRadius: 5, backgroundColor: T.bgSubtle, overflow: 'hidden' },
+  progressFill: { height: '100%', borderRadius: 5, backgroundColor: T.primary },
 
-  weekLabelsRow: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 4, paddingHorizontal: 4 },
-  weekLabel: { fontSize: 10, color: '#A794D1', fontWeight: '600' },
+  weekLabelsRow: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 12, paddingHorizontal: 12 },
+  weekLabel: { fontSize: T.fs(11), color: T.textMuted, fontWeight: '700' },
 
-  gridHeaderRow: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 10 },
-  gridHeaderLabel: { width: 30, textAlign: 'center', fontSize: 11, fontWeight: '700', color: '#A794D1' },
-  gridRow: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 8 },
+  gridHeaderRow: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 16, marginBottom: 12 },
+  gridHeaderLabel: { width: 32, textAlign: 'center', fontSize: T.fs(12), fontWeight: '700', color: T.textMuted },
+  gridRow: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 10 },
   gridCell: {
-    width: 30,
-    height: 30,
-    borderRadius: 8,
-    backgroundColor: '#EDE4FA',
+    width: 32,
+    height: 32,
+    borderRadius: 10,
+    backgroundColor: T.bgSubtle,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  gridCellDone: { backgroundColor: '#8B6FD1' },
-  gridCellFuture: { backgroundColor: '#F7F3FC' },
+  gridCellDone: { backgroundColor: T.primary, ...SHADOW.card },
+  gridCellFuture: { backgroundColor: T.surface, borderWidth: 1, borderColor: T.borderSoft, borderStyle: 'dashed' },
 
   insightCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#EDE4FA',
-    borderRadius: 16,
-    padding: 14,
-    gap: 12,
+    backgroundColor: T.warningSoft,
+    borderRadius: RADIUS.lg,
+    padding: 16,
+    gap: 16,
+    borderWidth: 1,
+    borderColor: T.warning + '30',
   },
   insightIconWrapper: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
     backgroundColor: '#fff',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  insightText: { flex: 1, fontSize: 12.5, color: '#3A2E5C', lineHeight: 18 },
+  insightText: { flex: 1, fontSize: T.fs(14), color: T.textSecondary, lineHeight: T.fs(20) },
 });

@@ -1,30 +1,36 @@
 import { View, Text, Image, StyleSheet } from 'react-native';
-import { LinearGradient } from 'expo-linear-gradient';
+import { useThemedStyles } from '../lib/settings';
+import { useT } from '../lib/i18n';
 
 export default function CustomSplashScreen() {
+  const styles = useThemedStyles(makeStyles);
+  const t = useT();
   return (
-    <LinearGradient
-      colors={['#F3EBFF', '#B39DDB']}
-      style={styles.container}
-    >
-      <Image
-        source={require('../assets/images/lamora-character.png')}
-        style={styles.image}
-        resizeMode="contain"
-      />
-      <Text style={styles.title}>Lamora</Text>
-      <Text style={styles.subtitle}>
-        Tempat di Mana,{'\n'}Catatan Tidak Pernah Terlupakan
-      </Text>
-    </LinearGradient>
+    <View style={styles.container}>
+      <View style={styles.content}>
+        <Image
+          source={require('../assets/images/lamora-character.png')}
+          style={styles.image}
+          resizeMode="contain"
+        />
+        <Text style={styles.title}>Lamora</Text>
+        <Text style={styles.subtitle}>
+          {t('splash.subtitle')}
+        </Text>
+      </View>
+    </View>
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (T) => ({
   container: {
     flex: 1,
+    backgroundColor: T.bg, // Menggunakan putih bersih, bukan gradasi ungu
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  content: {
+    alignItems: 'center',
     paddingHorizontal: 32,
   },
   image: {
@@ -33,15 +39,16 @@ const styles = StyleSheet.create({
     marginBottom: 24,
   },
   title: {
-    fontSize: 28,
-    fontWeight: 'bold',
-    color: '#fff',
-    marginBottom: 8,
+    ...T.FONT.h1,
+    fontSize: T.fs(32), // Dibuat lebih besar untuk judul utama
+    color: T.primary, // Warna aksen utama (biru/ungu)
+    marginBottom: 12,
   },
   subtitle: {
-    fontSize: 14,
-    color: '#fff',
+    ...T.FONT.body,
+    fontSize: T.fs(15),
+    color: T.textSecondary, // Teks abu-abu gelap, bukan putih
     textAlign: 'center',
-    opacity: 0.9,
+    lineHeight: T.fs(22),
   },
 });

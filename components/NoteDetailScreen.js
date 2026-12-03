@@ -13,19 +13,13 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import RenderHtml from 'react-native-render-html';
 import { useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
 import { supabase } from '../lib/supabase';
+import { RADIUS, SHADOW } from '../lib/theme';
+import { useTheme, useThemedStyles } from '../lib/settings';
 
-const TAG_COLORS = {
-  proyek: '#8B6FD1',
-  personal: '#4A9B6E',
-  desain: '#D18B4F',
-  kerja: '#4F86D1',
-  ide: '#C14F8E',
-  ideas: '#C14F8E',
-};
-
-function getTagColor(tag) {
+function getTagColor(tag, T) {
+  const colors = { proyek: T.primary, personal: T.success, desain: T.warning, kerja: T.info, ide: '#C14F8E' };
   const key = (tag || '').toLowerCase();
-  return TAG_COLORS[key] || '#8B6FD1';
+  return colors[key] || T.primary;
 }
 
 function iconForFileType(fileType, fileName) {
@@ -37,9 +31,6 @@ function iconForFileType(fileType, fileName) {
   return 'document-outline';
 }
 
-// RenderHtml tidak bisa menampilkan tag <audio>, jadi kita pisahkan
-// dulu sebelum dikirim ke RenderHtml, dan tampilkan sebagai pemutar
-// suara native terpisah.
 function extractAudio(html) {
   if (!html) return { cleanedHtml: '', audioUrls: [] };
   const audioUrls = [];
@@ -53,6 +44,7 @@ function extractAudio(html) {
 }
 
 function VoiceNotePlayer({ url, index }) {
+  const styles = useThemedStyles(makeStyles);
   const player = useAudioPlayer(url);
   const status = useAudioPlayerStatus(player);
 
@@ -67,7 +59,7 @@ function VoiceNotePlayer({ url, index }) {
   return (
     <TouchableOpacity style={styles.voiceCard} onPress={togglePlay} activeOpacity={0.7}>
       <View style={styles.voicePlayButton}>
-        <Ionicons name={status.playing ? 'pause' : 'play'} size={16} color="#fff" />
+        <Ionicons name={status.playing ? 'pause' : 'play'} size={20} color="#fff" />
       </View>
       <View style={{ flex: 1 }}>
         <Text style={styles.voiceLabel}>Catatan Suara {index + 1}</Text>
@@ -80,6 +72,8 @@ function VoiceNotePlayer({ url, index }) {
 }
 
 export default function NoteDetailScreen({ note, onBack, onEdit, onDeleted }) {
+  const T = useTheme();
+  const styles = useThemedStyles(makeStyles);
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const [attachments, setAttachments] = useState([]);
@@ -137,7 +131,6 @@ export default function NoteDetailScreen({ note, onBack, onEdit, onDeleted }) {
     .map((t) => t.trim())
     .filter(Boolean);
 
-  const accentColor = note.color && note.color !== '#FFFFFF' ? note.color : '#8B6FD1';
   const { cleanedHtml, audioUrls } = extractAudio(note.content);
 
   function handleDelete() {
@@ -156,50 +149,67 @@ export default function NoteDetailScreen({ note, onBack, onEdit, onDeleted }) {
 
   return (
     <View style={[styles.screen, { paddingTop: insets.top }]}>
+      {/* HEADER */}
       <View style={styles.header}>
-        <TouchableOpacity onPress={onBack} activeOpacity={0.7}>
-          <Ionicons name="chevron-back" size={24} color="#3A2E5C" />
+        <TouchableOpacity onPress={onBack} activeOpacity={0.7} style={styles.headerIconButton}>
+          <Ionicons name="arrow-back" size={24} color={T.textPrimary} />
         </TouchableOpacity>
-        <TouchableOpacity
-          style={styles.historyPill}
-          onPress={() => Alert.alert('Riwayat', 'Fitur ini akan segera hadir.')}
-          activeOpacity={0.7}
-        >
-          <Ionicons name="time-outline" size={14} color="#8B6FD1" />
-          <Text style={styles.historyPillText}>History</Text>
-        </TouchableOpacity>
-        <TouchableOpacity onPress={togglePin} activeOpacity={0.7}>
-          <Ionicons name={isPinned ? 'bookmark' : 'bookmark-outline'} size={20} color="#8B6FD1" />
-        </TouchableOpacity>
-        <TouchableOpacity onPress={() => onEdit(note)} activeOpacity={0.7}>
-          <Ionicons name="pencil-outline" size={20} color="#8B6FD1" />
-        </TouchableOpacity>
-        <TouchableOpacity onPress={handleDelete} activeOpacity={0.7} style={{ marginLeft: 14 }}>
-          <Ionicons name="ellipsis-horizontal" size={20} color="#8B6FD1" />
-        </TouchableOpacity>
+        
+        <View style={{ flexDirection: 'row', gap: 8 }}>
+          <TouchableOpacity onPress={togglePin} activeOpacity={0.7} style={styles.headerIconButton}>
+            <Ionicons name={isPinned ? 'bookmark' : 'bookmark-outline'} size={20} color={isPinned ? T.primary : T.textPrimary} />
+          </TouchableOpacity>
+          <TouchableOpacity onPress={() => onEdit(note)} activeOpacity={0.7} style={styles.headerIconButton}>
+            <Ionicons name="pencil" size={20} color={T.textPrimary} />
+          </TouchableOpacity>
+          <TouchableOpacity onPress={handleDelete} activeOpacity={0.7} style={styles.headerIconButton}>
+            <Ionicons name="ellipsis-horizontal" size={20} color={T.textPrimary} />
+          </TouchableOpacity>
+        </View>
       </View>
 
       <ScrollView style={{ flex: 1 }} contentContainerStyle={styles.container} showsVerticalScrollIndicator={false}>
-        {category && (
-          <View style={[styles.categoryBadge, { backgroundColor: (category.color || '#8B6FD1') + '33' }]}>
-            <View style={[styles.categoryDot, { backgroundColor: category.color || '#8B6FD1' }]} />
-            <Text style={[styles.categoryBadgeText, { color: category.color || '#8B6FD1' }]}>
-              {category.name}
-            </Text>
-          </View>
-        )}
-        <Text style={styles.title}>{note.title || 'Tanpa judul'}</Text>
-        <Text style={styles.date}>
-          {new Date(note.updated_at).toLocaleDateString('id-ID', {
-            day: 'numeric',
-            month: 'short',
-            year: 'numeric',
-          })}
-          , {new Date(note.updated_at).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}
-        </Text>
+        
+        {/* KATEGORI & TAG */}
+        <View style={styles.metaTopRow}>
+          {category && (
+            <View style={[styles.categoryBadge, { backgroundColor: (category.color || T.primary) + '20' }]}>
+              <View style={[styles.categoryDot, { backgroundColor: category.color || T.primary }]} />
+              <Text style={[styles.categoryBadgeText, { color: category.color || T.primary }]}>
+                {category.name}
+              </Text>
+            </View>
+          )}
+          {tags.length > 0 && (
+            <View style={styles.tagRow}>
+              {tags.map((tag) => {
+                const color = getTagColor(tag, T);
+                return (
+                  <View key={tag} style={[styles.tagBadge, { backgroundColor: color + '15' }]}>
+                    <Text style={[styles.tagBadgeText, { color }]}>#{tag}</Text>
+                  </View>
+                );
+              })}
+            </View>
+          )}
+        </View>
 
+        {/* JUDUL & TANGGAL */}
+        <Text style={styles.title}>{note.title || 'Tanpa judul'}</Text>
+        <View style={styles.dateRow}>
+          <Ionicons name="time-outline" size={14} color={T.textMuted} />
+          <Text style={styles.date}>
+            {new Date(note.updated_at).toLocaleDateString('id-ID', {
+              weekday: 'long', day: 'numeric', month: 'long', year: 'numeric',
+            })}
+            , {new Date(note.updated_at).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}
+          </Text>
+        </View>
+
+        {/* CHECKLIST */}
         {checklist.length > 0 && (
           <View style={styles.checklistSection}>
+            <Text style={styles.sectionLabel}>CHECKLIST</Text>
             {checklist.map((item, index) => (
               <TouchableOpacity
                 key={index}
@@ -209,8 +219,8 @@ export default function NoteDetailScreen({ note, onBack, onEdit, onDeleted }) {
               >
                 <Ionicons
                   name={item.done ? 'checkmark-circle' : 'ellipse-outline'}
-                  size={18}
-                  color={item.done ? '#4A9B6E' : '#B3A6D9'}
+                  size={22}
+                  color={item.done ? T.success : T.textMuted}
                 />
                 <Text style={[styles.checklistText, item.done && styles.checklistTextDone]}>
                   {item.title}
@@ -220,19 +230,7 @@ export default function NoteDetailScreen({ note, onBack, onEdit, onDeleted }) {
           </View>
         )}
 
-        {tags.length > 0 && (
-          <View style={styles.tagRow}>
-            {tags.map((tag) => {
-              const color = getTagColor(tag);
-              return (
-                <View key={tag} style={[styles.tagBadge, { backgroundColor: color + '22' }]}>
-                  <Text style={[styles.tagBadgeText, { color }]}>{tag}</Text>
-                </View>
-              );
-            })}
-          </View>
-        )}
-
+        {/* KONTEN RICH TEXT */}
         <View style={styles.contentWrapper}>
           {cleanedHtml ? (
             <RenderHtml
@@ -240,10 +238,10 @@ export default function NoteDetailScreen({ note, onBack, onEdit, onDeleted }) {
               source={{ html: cleanedHtml }}
               baseStyle={styles.contentBase}
               tagsStyles={{
-                h1: { fontSize: 18, fontWeight: '700', color: '#3A2E5C', marginBottom: 8 },
-                p: { fontSize: 14, color: '#4A3D6B', lineHeight: 22, marginBottom: 8 },
-                li: { fontSize: 14, color: '#4A3D6B', lineHeight: 22 },
-                strong: { fontWeight: '700' },
+                h1: { fontSize: 20, fontWeight: '800', color: T.textPrimary, marginBottom: 12, marginTop: 16 },
+                p: { fontSize: 15, color: T.textSecondary, lineHeight: 24, marginBottom: 12 },
+                li: { fontSize: 15, color: T.textSecondary, lineHeight: 24 },
+                strong: { fontWeight: '700', color: T.textPrimary },
               }}
             />
           ) : audioUrls.length === 0 ? (
@@ -251,18 +249,20 @@ export default function NoteDetailScreen({ note, onBack, onEdit, onDeleted }) {
           ) : null}
         </View>
 
+        {/* CATATAN SUARA */}
         {audioUrls.length > 0 && (
           <View style={styles.voiceSection}>
-            <Text style={styles.voiceSectionTitle}>CATATAN SUARA ({audioUrls.length})</Text>
+            <Text style={styles.sectionLabel}>CATATAN SUARA ({audioUrls.length})</Text>
             {audioUrls.map((url, index) => (
               <VoiceNotePlayer key={url + index} url={url} index={index} />
             ))}
           </View>
         )}
 
+        {/* LAMPIRAN FILE */}
         {attachments.length > 0 && (
           <View style={styles.attachmentsSection}>
-            <Text style={styles.attachmentsTitle}>ATTACHED FILES ({attachments.length})</Text>
+            <Text style={styles.sectionLabel}>LAMPIRAN ({attachments.length})</Text>
             <View style={styles.attachmentsGrid}>
               {attachments.map((a) => (
                 <TouchableOpacity
@@ -272,9 +272,9 @@ export default function NoteDetailScreen({ note, onBack, onEdit, onDeleted }) {
                   activeOpacity={0.7}
                 >
                   <View style={styles.attachmentIconWrapper}>
-                    <Ionicons name={iconForFileType(a.file_type, a.file_name)} size={20} color="#8B6FD1" />
+                    <Ionicons name={iconForFileType(a.file_type, a.file_name)} size={22} color={T.primary} />
                   </View>
-                  <Text style={styles.attachmentName} numberOfLines={1}>
+                  <Text style={styles.attachmentName} numberOfLines={2}>
                     {a.file_name}
                   </Text>
                 </TouchableOpacity>
@@ -283,142 +283,114 @@ export default function NoteDetailScreen({ note, onBack, onEdit, onDeleted }) {
           </View>
         )}
       </ScrollView>
-
-      <TouchableOpacity
-        style={[styles.fab, { bottom: insets.bottom + 20, backgroundColor: accentColor }]}
-        onPress={() => onEdit(note)}
-        activeOpacity={0.8}
-      >
-        <Ionicons name="pencil" size={20} color="#fff" />
-      </TouchableOpacity>
     </View>
   );
 }
 
-const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: '#F3EBFF' },
+const makeStyles = (T) => ({
+  screen: { flex: 1, backgroundColor: T.surface },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 20,
-    paddingVertical: 14,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
   },
-  historyPill: {
-    flexDirection: 'row',
+  headerIconButton: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: T.bgSubtle,
     alignItems: 'center',
-    gap: 5,
-    backgroundColor: '#fff',
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 16,
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: T.borderSoft,
   },
-  historyPillText: { fontSize: 12, fontWeight: '600', color: '#8B6FD1' },
-  container: { paddingHorizontal: 20, paddingBottom: 40 },
+  
+  container: { paddingHorizontal: 20, paddingBottom: 60 },
+  
+  metaTopRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8, marginBottom: 16 },
   categoryBadge: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    alignSelf: 'flex-start',
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 10,
-    marginBottom: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: RADIUS.pill,
   },
-  categoryDot: { width: 7, height: 7, borderRadius: 4 },
-  categoryBadgeText: { fontSize: 11, fontWeight: '700' },
-  title: { fontSize: 22, fontWeight: '700', color: '#3A2E5C', marginBottom: 6 },
-  date: { fontSize: 12, color: '#A794D1', marginBottom: 14 },
-  tagRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 18 },
-  tagBadge: { paddingHorizontal: 12, paddingVertical: 5, borderRadius: 10 },
-  tagBadgeText: { fontSize: 12, fontWeight: '600' },
+  categoryDot: { width: 8, height: 8, borderRadius: 4 },
+  categoryBadgeText: { fontSize: T.fs(12), fontWeight: '700' },
+  
+  tagRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  tagBadge: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: RADIUS.pill },
+  tagBadgeText: { fontSize: T.fs(12), fontWeight: '700' },
+
+  title: { fontSize: T.fs(28), fontWeight: '800', color: T.textPrimary, marginBottom: 12, lineHeight: T.fs(36) },
+  dateRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 24 },
+  date: { fontSize: T.fs(13), color: T.textMuted, fontWeight: '500' },
+
+  sectionLabel: { fontSize: T.fs(12), fontWeight: '800', color: T.textSecondary, letterSpacing: 0.5, marginBottom: 12, marginTop: 24 },
+  
   checklistSection: {
-    backgroundColor: '#fff',
-    borderRadius: 14,
-    padding: 14,
-    marginBottom: 16,
+    backgroundColor: T.bgSubtle,
+    borderRadius: RADIUS.lg,
+    padding: 20,
+    marginBottom: 24,
+    borderWidth: 1,
+    borderColor: T.borderSoft,
   },
-  checklistRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 10 },
-  checklistText: { flex: 1, fontSize: 14, color: '#3A2E5C' },
-  checklistTextDone: { textDecorationLine: 'line-through', color: '#B3A6D9' },
-  contentWrapper: { marginTop: 4 },
-  contentBase: { fontSize: 14, color: '#4A3D6B', lineHeight: 22 },
-  emptyContent: { fontSize: 14, color: '#B3A6D9', fontStyle: 'italic' },
-  voiceSection: { marginTop: 20 },
-  voiceSectionTitle: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#3A2E5C',
-    letterSpacing: 0.5,
-    marginBottom: 10,
-  },
+  checklistRow: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 14 },
+  checklistText: { flex: 1, fontSize: T.fs(15), color: T.textPrimary, fontWeight: '500' },
+  checklistTextDone: { textDecorationLine: 'line-through', color: T.textMuted },
+  
+  contentWrapper: { marginBottom: 24 },
+  contentBase: { fontSize: T.fs(15), color: T.textSecondary, lineHeight: T.fs(24) },
+  emptyContent: { fontSize: T.fs(15), color: T.textMuted, fontStyle: 'italic' },
+  
+  voiceSection: { marginBottom: 24 },
   voiceCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#fff',
-    borderRadius: 14,
-    padding: 12,
-    marginBottom: 10,
-    shadowColor: '#8B6FD1',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.08,
-    shadowRadius: 5,
-    elevation: 2,
+    backgroundColor: T.surface,
+    borderRadius: RADIUS.lg,
+    padding: 16,
+    marginBottom: 12,
+    borderWidth: 1,
+    borderColor: T.borderSoft,
+    ...SHADOW.card,
   },
   voicePlayButton: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: '#8B6FD1',
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: T.primary,
     alignItems: 'center',
     justifyContent: 'center',
-    marginRight: 12,
+    marginRight: 16,
   },
-  voiceLabel: { fontSize: 13, fontWeight: '600', color: '#3A2E5C' },
-  voiceSubLabel: { fontSize: 11, color: '#A794D1', marginTop: 2 },
-  attachmentsSection: { marginTop: 24 },
-  attachmentsTitle: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#3A2E5C',
-    letterSpacing: 0.5,
-    marginBottom: 12,
-  },
+  voiceLabel: { fontSize: T.fs(15), fontWeight: '700', color: T.textPrimary },
+  voiceSubLabel: { fontSize: T.fs(13), color: T.textSecondary, marginTop: 2 },
+  
+  attachmentsSection: { marginBottom: 40 },
   attachmentsGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 12 },
   attachmentCard: {
-    width: '47%',
-    backgroundColor: '#fff',
-    borderRadius: 16,
-    padding: 14,
+    width: '48%',
+    backgroundColor: T.surface,
+    borderRadius: RADIUS.lg,
+    padding: 16,
     alignItems: 'center',
-    shadowColor: '#8B6FD1',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.08,
-    shadowRadius: 5,
-    elevation: 2,
+    borderWidth: 1,
+    borderColor: T.borderSoft,
+    ...SHADOW.card,
   },
   attachmentIconWrapper: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: '#F3EBFF',
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    backgroundColor: T.primarySoft,
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: 8,
+    marginBottom: 12,
   },
-  attachmentName: { fontSize: 12, fontWeight: '600', color: '#3A2E5C', textAlign: 'center' },
-  fab: {
-    position: 'absolute',
-    right: 20,
-    width: 52,
-    height: 52,
-    borderRadius: 26,
-    alignItems: 'center',
-    justifyContent: 'center',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.2,
-    shadowRadius: 6,
-    elevation: 5,
-  },
+  attachmentName: { fontSize: T.fs(13), fontWeight: '600', color: T.textPrimary, textAlign: 'center' },
 });

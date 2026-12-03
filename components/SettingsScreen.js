@@ -12,9 +12,15 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { supabase } from '../lib/supabase';
+import { RADIUS, SHADOW } from '../lib/theme';
+import { useTheme, useThemedStyles } from '../lib/settings';
+import { useT, useLocale } from '../lib/i18n';
+import Constants from 'expo-constants';
+import { useSettings } from '../lib/settings';
 import EditProfileScreen from './EditProfileScreen';
-
-const STORAGE_QUOTA_BYTES = 15 * 1024 * 1024 * 1024; // 15 GB - batas tampilan saja
+import BottomNav from '../components/ui/BottomNav';
+import { useUnreadNotifications } from '../lib/useUnreadNotifications';
+const STORAGE_QUOTA_BYTES = 15 * 1024 * 1024 * 1024; // 15 GB
 
 function formatSize(bytes) {
   const gb = bytes / (1024 * 1024 * 1024);
@@ -24,16 +30,23 @@ function formatSize(bytes) {
 }
 
 export default function SettingsScreen({ onNavigate, activeTab }) {
+  const T = useTheme();
+  const t = useT();
+  const locale = useLocale();
+  const styles = useThemedStyles(makeStyles);
   const insets = useSafeAreaInsets();
+  const { settings } = useSettings();
+  const appVersion = Constants.expoConfig?.version || '1.0.0';
   const [email, setEmail] = useState('');
   const [profile, setProfile] = useState(null);
   const [usedBytes, setUsedBytes] = useState(0);
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
   const [lastSynced, setLastSynced] = useState(new Date());
-
-  // Halaman Edit Profil sekarang halaman penuh terpisah, bukan modal.
   const [showEditProfile, setShowEditProfile] = useState(false);
+  const [subscription, setSubscription] = useState(null);
+  const [plan, setPlan] = useState(null);
+const unread = useUnreadNotifications();
 
   useEffect(() => {
     loadAll();
@@ -62,7 +75,28 @@ export default function SettingsScreen({ onNavigate, activeTab }) {
 
     setProfile(profileData);
     await calculateStorageUsage(user.id);
+    await loadSubscription(user.id);
     setLoading(false);
+  }
+
+  async function loadSubscription(userId) {
+    const { data: sub } = await supabase
+      .from('user_subscriptions')
+      .select('*')
+      .eq('user_id', userId)
+      .maybeSingle();
+    setSubscription(sub || null);
+
+    if (sub?.plan_id) {
+      const { data: planData } = await supabase
+        .from('subscription_plans')
+        .select('*')
+        .eq('id', sub.plan_id)
+        .maybeSingle();
+      setPlan(planData || null);
+    } else {
+      setPlan(null);
+    }
   }
 
   async function calculateStorageUsage(userId) {
@@ -82,15 +116,11 @@ export default function SettingsScreen({ onNavigate, activeTab }) {
     setSyncing(false);
   }
 
-  function comingSoon(title) {
-    Alert.alert(title, 'Pengaturan ini akan segera hadir.');
-  }
-
   function handleLogout() {
-    Alert.alert('Keluar Akun', 'Yakin ingin keluar dari sesi ini?', [
-      { text: 'Batal', style: 'cancel' },
+    Alert.alert(t('sm.logout'), t('sm.logoutMsg'), [
+      { text: t('common.cancel'), style: 'cancel' },
       {
-        text: 'Keluar',
+        text: t('sm.logoutBtn'),
         style: 'destructive',
         onPress: async () => {
           await supabase.auth.signOut();
@@ -99,7 +129,6 @@ export default function SettingsScreen({ onNavigate, activeTab }) {
     ]);
   }
 
-  // Tampilkan halaman Edit Profil menggantikan seluruh layar Settings.
   if (showEditProfile) {
     return (
       <EditProfileScreen
@@ -116,25 +145,35 @@ export default function SettingsScreen({ onNavigate, activeTab }) {
 
   const usedPercent = Math.min(100, (usedBytes / STORAGE_QUOTA_BYTES) * 100);
   const displayName = profile?.full_name || email.split('@')[0];
+  const isPremium =
+    !!subscription &&
+    subscription.status === 'active' &&
+    (!subscription.expires_at || new Date(subscription.expires_at) > new Date());
 
   return (
     <View style={styles.screen}>
-      <View style={styles.header}>
+      <View style={[styles.header, { paddingTop: insets.top + 16 }]}>
         <Text style={styles.brand}>Lamora</Text>
-        <TouchableOpacity style={styles.bellButton} activeOpacity={0.7}>
-          <Ionicons name="notifications-outline" size={18} color="#8B6FD1" />
-        </TouchableOpacity>
+       <TouchableOpacity
+  style={styles.headerIconButton}
+  activeOpacity={0.7}
+  onPress={() => onNavigate && onNavigate('Notifications')}
+>
+  <Ionicons name="notifications-outline" size={20} color={T.textPrimary} />
+  {unread > 0 && (
+    <View style={{ position: 'absolute', top: 6, right: 6, minWidth: 16, height: 16, borderRadius: 8, backgroundColor: T.danger, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 3 }}>
+      <Text style={{ color: '#fff', fontSize: 10, fontWeight: '800' }}>{unread > 9 ? '9+' : unread}</Text>
+    </View>
+  )}
+</TouchableOpacity>
       </View>
 
       <ScrollView style={{ flex: 1 }} contentContainerStyle={styles.container} showsVerticalScrollIndicator={false}>
-        <Text style={styles.pageTitle}>Pengaturan & Profil</Text>
-        <Text style={styles.pageSubtitle}>Kelola data akun, preferensi & keamanan</Text>
+        <Text style={styles.pageTitle}>{t('sm.pageTitle')}</Text>
+        <Text style={styles.pageSubtitle}>{t('sm.pageSub')}</Text>
 
-        <TouchableOpacity
-          style={styles.profileCard}
-          onPress={() => setShowEditProfile(true)}
-          activeOpacity={0.7}
-        >
+        {/* KARTU PROFIL */}
+        <TouchableOpacity style={styles.profileCard} onPress={() => setShowEditProfile(true)} activeOpacity={0.8}>
           {profile?.avatar_url ? (
             <Image source={{ uri: profile.avatar_url }} style={styles.avatarImage} />
           ) : (
@@ -145,23 +184,28 @@ export default function SettingsScreen({ onNavigate, activeTab }) {
           <View style={{ flex: 1 }}>
             <Text style={styles.profileName}>{displayName}</Text>
             <Text style={styles.profileEmail}>{email}</Text>
-            <View style={{ flexDirection: 'row', gap: 6, marginTop: 6 }}>
+            <View style={{ flexDirection: 'row', gap: 6, marginTop: 8 }}>
               <View style={styles.badge}>
-                <Text style={styles.badgeText}>✨ Pro Member</Text>
+                <Text style={styles.badgeText}>
+                  {isPremium ? t('sm.premiumBadge') : t('sm.freeBadge')}
+                </Text>
               </View>
-              <View style={[styles.badge, styles.badgeSecondary]}>
-                <Text style={[styles.badgeText, styles.badgeSecondaryText]}>Paket Personal</Text>
-              </View>
+              {isPremium && plan?.name && (
+                <View style={[styles.badge, styles.badgeSecondary]}>
+                  <Text style={[styles.badgeText, { color: T.primary }]}>{plan.name}</Text>
+                </View>
+              )}
             </View>
           </View>
-          <Ionicons name="chevron-forward" size={18} color="#C6B8E8" />
+          <Ionicons name="chevron-forward" size={20} color={T.textMuted} />
         </TouchableOpacity>
 
+        {/* KARTU PENYIMPANAN */}
         <View style={styles.storageCard}>
           <View style={styles.storageTopRow}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-              <Ionicons name="cloud-outline" size={16} color="#8B6FD1" />
-              <Text style={styles.storageLabel}>Penyimpanan Cloud</Text>
+              <Ionicons name="cloud-outline" size={20} color={T.primary} />
+              <Text style={styles.storageLabel}>{t('sm.storage')}</Text>
             </View>
             <Text style={styles.storageValue}>
               {loading ? '...' : `${formatSize(usedBytes)} / 15 GB`}
@@ -171,150 +215,139 @@ export default function SettingsScreen({ onNavigate, activeTab }) {
             <View style={[styles.storageBarFill, { width: `${usedPercent}%` }]} />
           </View>
           <View style={styles.storageBottomRow}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
               <View style={styles.greenDot} />
               <Text style={styles.storageSyncText}>
-                Tersinkron {lastSynced.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}
+                {t('sm.synced', { time: lastSynced.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' }) })}
               </Text>
             </View>
             <TouchableOpacity onPress={handleSync} activeOpacity={0.7} disabled={syncing}>
               {syncing ? (
-                <ActivityIndicator size="small" color="#8B6FD1" />
+                <ActivityIndicator size="small" color={T.primary} />
               ) : (
-                <Text style={styles.syncLink}>Sinkronkan</Text>
+                <Text style={styles.syncLink}>{t('sm.sync')}</Text>
               )}
             </TouchableOpacity>
           </View>
         </View>
 
-        <Text style={styles.sectionLabel}>AKUN & PREFERENSI</Text>
+        <Text style={styles.sectionLabel}>{t('sm.secPref')}</Text>
         <View style={styles.groupCard}>
           <SettingRow
             icon="person-outline"
-            iconBg="#EDE4FA"
-            iconColor="#8B6FD1"
-            title="Akun"
-            subtitle="Informasi pribadi, kata sandi & keamanan"
+            iconBg={T.primarySoft}
+            iconColor={T.primary}
+            title={t('sm.account')}
+            subtitle={t('sm.accountSub')}
             onPress={() => setShowEditProfile(true)}
           />
           <View style={styles.divider} />
           <SettingRow
+            icon="diamond-outline"
+            iconBg={T.primarySoft}
+            iconColor={T.primary}
+            title={t('sm.subscription')}
+            subtitle={t('sm.subscriptionSub')}
+            rightBadge={isPremium ? t('sub.current') : undefined}
+            onPress={() => onNavigate && onNavigate('SettingsSubscription')}
+          />
+          <View style={styles.divider} />
+          <SettingRow
             icon="notifications-outline"
-            iconBg="#FBF0DE"
-            iconColor="#D19B4F"
-            title="Notifikasi"
-            subtitle="Pengingat jadwal, email harian & push"
-            rightBadge="Aktif"
-            onPress={() => comingSoon('Notifikasi')}
+            iconBg={T.warningSoft}
+            iconColor={T.warning}
+            title={t('notif.title')}
+            subtitle={t('sm.notifSub')}
+            rightBadge={
+              settings.notif_activity || settings.notif_tasks || settings.notif_recommend || settings.notif_promo
+                ? t('sm.on')
+                : t('sm.off')
+            }
+            onPress={() => onNavigate && onNavigate('SettingsNotifications')}
           />
           <View style={styles.divider} />
           <SettingRow
             icon="color-palette-outline"
-            iconBg="#E1EBFB"
-            iconColor="#4F86D1"
-            title="Tampilan & Tema"
-            subtitle="Mode terang, warna aksen & ukuran font"
-            rightBadge="Terang"
-            onPress={() => comingSoon('Tampilan & Tema')}
+            iconBg={T.infoSoft}
+            iconColor={T.info}
+            title={t('appearance.title')}
+            subtitle={t('sm.appearanceSub')}
+            rightBadge={t(`appearance.${['light', 'dark', 'auto'].includes(settings.theme_mode) ? settings.theme_mode : 'light'}`)}
+            onPress={() => onNavigate && onNavigate('SettingsAppearance')}
           />
         </View>
 
-        <Text style={styles.sectionLabel}>SISTEM & BANTUAN</Text>
+        <Text style={styles.sectionLabel}>{t('sm.secSys')}</Text>
         <View style={styles.groupCard}>
           <SettingRow
+            icon="download-outline"
+            iconBg={T.infoSoft}
+            iconColor={T.info}
+            title="Export Data"
+            subtitle="JSON / Markdown"
+            rightBadge={isPremium ? undefined : 'Premium'}
+            onPress={() => onNavigate && onNavigate('SettingsExport')}
+          />
+          <View style={styles.divider} />
+          <SettingRow
             icon="globe-outline"
-            iconBg="#E4F5EB"
-            iconColor="#4A9B6E"
-            title="Bahasa"
-            subtitle="Pilihan bahasa antarmuka aplikasi"
-            rightBadge="Indonesia"
-            onPress={() => comingSoon('Bahasa')}
+            iconBg={T.successSoft}
+            iconColor={T.success}
+            title={t('lang.title')}
+            subtitle={t('sm.langSub')}
+            rightBadge={settings.language === 'en' ? 'English' : 'Indonesia'}
+            onPress={() => onNavigate && onNavigate('SettingsLanguage')}
           />
           <View style={styles.divider} />
           <SettingRow
             icon="help-circle-outline"
-            iconBg="#E1F4F5"
+            iconBg={T.tint('#E1F4F5')}
             iconColor="#3FA9B0"
-            title="Pusat Bantuan & FAQ"
-            subtitle="Panduan penggunaan & hubungi kami"
-            onPress={() =>
-              Alert.alert(
-                'Pusat Bantuan',
-                'Untuk pertanyaan seputar Lamora, hubungi tim kami melalui email support.'
-              )
-            }
+            title={t('help.title')}
+            subtitle={t('sm.helpSub')}
+            onPress={() => onNavigate && onNavigate('SettingsHelp')}
           />
           <View style={styles.divider} />
           <SettingRow
             icon="shield-checkmark-outline"
-            iconBg="#EFEAF7"
+            iconBg={T.tint('#EFEAF7')}
             iconColor="#8C7FAE"
-            title="Tentang & Kebijakan Privasi"
-            subtitle="Versi 1.0.0"
-            onPress={() =>
-              Alert.alert(
-                'Tentang Lamora',
-                'Lamora v1.0.0\n\nAplikasi catatan personal dengan fitur AI, dibangun dengan React Native & Supabase.'
-              )
-            }
+            title={t('sm.aboutTitle')}
+            subtitle={t('about.version', { v: appVersion })}
+            onPress={() => onNavigate && onNavigate('SettingsAbout')}
           />
         </View>
 
-        <Text style={styles.sectionLabel}>SESI</Text>
+        <Text style={styles.sectionLabel}>{t('sm.session')}</Text>
         <TouchableOpacity style={styles.logoutCard} onPress={handleLogout} activeOpacity={0.7}>
-          <View style={[styles.iconWrapper, { backgroundColor: '#FCE4E4' }]}>
-            <Ionicons name="log-out-outline" size={18} color="#E05C5C" />
+          <View style={[styles.iconWrapper, { backgroundColor: T.dangerSoft }]}>
+            <Ionicons name="log-out-outline" size={20} color={T.danger} />
           </View>
           <View style={{ flex: 1 }}>
-            <Text style={styles.logoutTitle}>Keluar Akun</Text>
-            <Text style={styles.logoutSubtitle}>Keluar dari sesi perangkat ini dengan aman</Text>
+            <Text style={styles.logoutTitle}>{t('sm.logout')}</Text>
+            <Text style={styles.logoutSubtitle}>{t('sm.logoutSub')}</Text>
           </View>
-          <Ionicons name="chevron-forward" size={18} color="#E8A9A9" />
+          <Ionicons name="chevron-forward" size={20} color={T.danger} />
         </TouchableOpacity>
 
         <View style={styles.footer}>
-          <Text style={styles.footerText}>Lamora App v1.0.0</Text>
-          <Text style={styles.footerTagline}>Dibuat dengan cinta untuk produktivitas yang tenang ☁️</Text>
+          <Text style={styles.footerText}>{t('sm.footer', { v: appVersion })}</Text>
+          <Text style={styles.footerTagline}>{t('sm.tagline')}</Text>
         </View>
       </ScrollView>
 
-      <View style={[styles.bottomNav, { paddingBottom: insets.bottom + 8 }]}>
-        {[
-          { name: 'Home', icon: 'home-outline', activeIcon: 'home' },
-          { name: 'Notes', icon: 'document-text-outline', activeIcon: 'document-text' },
-          { name: 'Tasks', icon: 'checkbox-outline', activeIcon: 'checkbox' },
-          { name: 'Calendar', icon: 'calendar-outline', activeIcon: 'calendar' },
-          { name: 'Settings', icon: 'settings-outline', activeIcon: 'settings' },
-        ].map((item) => {
-          const isActive = activeTab === item.name;
-          return (
-            <TouchableOpacity
-              key={item.name}
-              style={styles.navItem}
-              activeOpacity={0.7}
-              onPress={() => onNavigate(item.name)}
-            >
-              <Ionicons
-                name={isActive ? item.activeIcon : item.icon}
-                size={24}
-                color={isActive ? '#8B6FD1' : '#B3A6D9'}
-              />
-              <Text style={[styles.navLabel, isActive && styles.navLabelActive]}>
-                {item.name}
-              </Text>
-            </TouchableOpacity>
-          );
-        })}
-      </View>
+      <BottomNav activeTab={activeTab} onNavigate={onNavigate} />
     </View>
   );
 }
 
 function SettingRow({ icon, iconBg, iconColor, title, subtitle, rightBadge, onPress }) {
+  const T = useTheme();
+  const styles = useThemedStyles(makeStyles);
   return (
     <TouchableOpacity style={styles.settingRow} onPress={onPress} activeOpacity={0.7}>
       <View style={[styles.iconWrapper, { backgroundColor: iconBg }]}>
-        <Ionicons name={icon} size={18} color={iconColor} />
+        <Ionicons name={icon} size={20} color={iconColor} />
       </View>
       <View style={{ flex: 1 }}>
         <Text style={styles.settingTitle}>{title}</Text>
@@ -325,149 +358,132 @@ function SettingRow({ icon, iconBg, iconColor, title, subtitle, rightBadge, onPr
           <Text style={styles.rightBadgeText}>{rightBadge}</Text>
         </View>
       ) : null}
-      <Ionicons name="chevron-forward" size={16} color="#D9CCEE" />
+      <Ionicons name="chevron-forward" size={18} color={T.border} />
     </TouchableOpacity>
   );
 }
 
-const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: '#F3EBFF' },
+const makeStyles = (T) => ({
+  screen: { flex: 1, backgroundColor: T.bg },
   header: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
     paddingHorizontal: 20,
-    paddingTop: 50,
-    paddingBottom: 8,
+    paddingBottom: 16,
   },
-  brand: { fontSize: 18, fontWeight: '700', color: '#8B6FD1' },
-  bellButton: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    backgroundColor: '#fff',
+  brand: { fontSize: T.fs(20), fontWeight: '800', color: T.primary },
+  headerIconButton: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: T.bgSubtle,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  container: { paddingHorizontal: 20, paddingBottom: 30 },
-  pageTitle: { fontSize: 20, fontWeight: '700', color: '#3A2E5C', marginTop: 8 },
-  pageSubtitle: { fontSize: 12, color: '#A794D1', marginBottom: 16 },
+  container: { paddingHorizontal: 20, paddingBottom: 40 },
+  pageTitle: { fontSize: T.fs(24), fontWeight: '800', color: T.textPrimary, marginBottom: 4 },
+  pageSubtitle: { fontSize: T.fs(14), color: T.textSecondary, marginBottom: 24 },
+  
   profileCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#fff',
-    borderRadius: 18,
-    padding: 14,
-    marginBottom: 14,
-    gap: 12,
-    shadowColor: '#8B6FD1',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.08,
-    shadowRadius: 6,
-    elevation: 2,
+    backgroundColor: T.surface,
+    borderRadius: RADIUS.lg,
+    padding: 20,
+    marginBottom: 16,
+    gap: 16,
+    borderWidth: 1,
+    borderColor: T.borderSoft,
+    ...SHADOW.card,
   },
-  avatarImage: { width: 52, height: 52, borderRadius: 26 },
+  avatarImage: { width: 64, height: 64, borderRadius: 32 },
   avatarFallback: {
-    width: 52,
-    height: 52,
-    borderRadius: 26,
-    backgroundColor: '#8B6FD1',
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+    backgroundColor: T.primary,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  avatarFallbackText: { color: '#fff', fontWeight: '700', fontSize: 20 },
-  profileName: { fontSize: 15, fontWeight: '700', color: '#3A2E5C' },
-  profileEmail: { fontSize: 12, color: '#A794D1' },
-  badge: { backgroundColor: '#8B6FD1', paddingHorizontal: 8, paddingVertical: 3, borderRadius: 8 },
-  badgeText: { fontSize: 10, fontWeight: '700', color: '#fff' },
-  badgeSecondary: { backgroundColor: '#EDE4FA' },
-  badgeSecondaryText: { color: '#8B6FD1' },
+  avatarFallbackText: { color: '#fff', fontWeight: '800', fontSize: T.fs(24) },
+  profileName: { fontSize: T.fs(18), fontWeight: '800', color: T.textPrimary },
+  profileEmail: { fontSize: T.fs(14), color: T.textSecondary, marginTop: 2 },
+  badge: { backgroundColor: T.primary, paddingHorizontal: 10, paddingVertical: 4, borderRadius: RADIUS.pill },
+  badgeSecondary: { backgroundColor: T.primarySoft },
+  badgeText: { fontSize: T.fs(11), fontWeight: '700', color: '#fff' },
+  
   storageCard: {
-    backgroundColor: '#fff',
-    borderRadius: 18,
-    padding: 16,
-    marginBottom: 20,
-    shadowColor: '#8B6FD1',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.06,
-    shadowRadius: 4,
-    elevation: 1,
+    backgroundColor: T.surface,
+    borderRadius: RADIUS.lg,
+    padding: 20,
+    marginBottom: 24,
+    borderWidth: 1,
+    borderColor: T.borderSoft,
+    ...SHADOW.card,
   },
-  storageTopRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 },
-  storageLabel: { fontSize: 13, fontWeight: '600', color: '#3A2E5C' },
-  storageValue: { fontSize: 12, color: '#A794D1' },
-  storageBarBg: { height: 6, backgroundColor: '#EDE4FA', borderRadius: 3, marginBottom: 10 },
-  storageBarFill: { height: 6, backgroundColor: '#8B6FD1', borderRadius: 3 },
+  storageTopRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 },
+  storageLabel: { fontSize: T.fs(15), fontWeight: '700', color: T.textPrimary },
+  storageValue: { fontSize: T.fs(13), color: T.textSecondary, fontWeight: '600' },
+  storageBarBg: { height: 8, backgroundColor: T.bgSubtle, borderRadius: 4, marginBottom: 12, overflow: 'hidden' },
+  storageBarFill: { height: 8, backgroundColor: T.primary, borderRadius: 4 },
   storageBottomRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  greenDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: '#4A9B6E' },
-  storageSyncText: { fontSize: 11, color: '#A794D1' },
-  syncLink: { fontSize: 12, fontWeight: '600', color: '#8B6FD1' },
+  greenDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: T.success },
+  storageSyncText: { fontSize: T.fs(12), color: T.textMuted },
+  syncLink: { fontSize: T.fs(13), fontWeight: '700', color: T.primary },
+  
   sectionLabel: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#A794D1',
+    fontSize: T.fs(12),
+    fontWeight: '800',
+    color: T.textMuted,
     letterSpacing: 0.5,
-    marginBottom: 10,
-    marginTop: 4,
+    marginBottom: 12,
+    marginTop: 8,
   },
   groupCard: {
-    backgroundColor: '#fff',
-    borderRadius: 18,
-    marginBottom: 20,
-    shadowColor: '#8B6FD1',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.06,
-    shadowRadius: 4,
-    elevation: 1,
+    backgroundColor: T.surface,
+    borderRadius: RADIUS.lg,
+    marginBottom: 24,
+    borderWidth: 1,
+    borderColor: T.borderSoft,
+    ...SHADOW.card,
     overflow: 'hidden',
   },
   settingRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    padding: 14,
-    gap: 12,
+    padding: 16,
+    gap: 16,
   },
   iconWrapper: {
-    width: 36,
-    height: 36,
+    width: 40,
+    height: 40,
     borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  settingTitle: { fontSize: 13, fontWeight: '700', color: '#3A2E5C' },
-  settingSubtitle: { fontSize: 11, color: '#A794D1', marginTop: 2 },
-  rightBadge: { backgroundColor: '#EDE4FA', paddingHorizontal: 8, paddingVertical: 3, borderRadius: 8, marginRight: 4 },
-  rightBadgeText: { fontSize: 10, fontWeight: '700', color: '#8B6FD1' },
-  divider: { height: 1, backgroundColor: '#F3EBFF', marginLeft: 62 },
+  settingTitle: { fontSize: T.fs(15), fontWeight: '700', color: T.textPrimary },
+  settingSubtitle: { fontSize: T.fs(13), color: T.textSecondary, marginTop: 2 },
+  rightBadge: { backgroundColor: T.bgSubtle, paddingHorizontal: 10, paddingVertical: 4, borderRadius: RADIUS.pill, marginRight: 8 },
+  rightBadgeText: { fontSize: T.fs(11), fontWeight: '700', color: T.textSecondary },
+  divider: { height: 1, backgroundColor: T.borderSoft, marginLeft: 72 },
+  
   logoutCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#fff',
-    borderRadius: 18,
-    padding: 14,
-    gap: 12,
-    marginBottom: 20,
-    shadowColor: '#8B6FD1',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.06,
-    shadowRadius: 4,
-    elevation: 1,
+    backgroundColor: T.surface,
+    borderRadius: RADIUS.lg,
+    padding: 16,
+    gap: 16,
+    marginBottom: 24,
+    borderWidth: 1,
+    borderColor: T.dangerSoft, // Border tipis warna merah
+    ...SHADOW.card,
   },
-  logoutTitle: { fontSize: 13, fontWeight: '700', color: '#E05C5C' },
-  logoutSubtitle: { fontSize: 11, color: '#C98A8A', marginTop: 2 },
-  footer: { alignItems: 'center', marginTop: 4 },
-  footerText: { fontSize: 11, color: '#B3A6D9', fontWeight: '600' },
-  footerTagline: { fontSize: 10, color: '#C6B8E8', marginTop: 4, textAlign: 'center' },
-  bottomNav: {
-    flexDirection: 'row',
-    justifyContent: 'space-around',
-    alignItems: 'center',
-    backgroundColor: '#fff',
-    paddingTop: 14,
-    borderTopWidth: 1,
-    borderTopColor: '#EDE4FA',
-  },
-  navItem: { alignItems: 'center', paddingVertical: 4, paddingHorizontal: 8 },
-  navLabel: { fontSize: 11, color: '#B3A6D9', marginTop: 4, fontWeight: '500' },
-  navLabelActive: { color: '#8B6FD1', fontWeight: '600' },
+  logoutTitle: { fontSize: T.fs(15), fontWeight: '700', color: T.danger },
+  logoutSubtitle: { fontSize: T.fs(13), color: T.textSecondary, marginTop: 2 },
+  
+  footer: { alignItems: 'center', marginTop: 8 },
+  footerText: { fontSize: T.fs(12), color: T.textMuted, fontWeight: '600' },
+  footerTagline: { fontSize: T.fs(11), color: T.border, marginTop: 6, textAlign: 'center' },
 });
