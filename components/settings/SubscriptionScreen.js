@@ -1,10 +1,11 @@
 import { useState, useEffect, useCallback } from 'react';
-import { View, Text, TouchableOpacity, ActivityIndicator, Alert } from 'react-native';
+import { View, Text, TouchableOpacity, ActivityIndicator, Alert, AppState, Linking } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { supabase } from '../../lib/supabase';
 import { useSettings } from '../../lib/settings';
 import { useT, useLocale } from '../../lib/i18n';
 import { usePremium } from '../../lib/premium';
+import { createMidtransOrder, fetchOrderStatus } from '../../lib/Payments';
 import { ScreenShell, useStyles } from './SettingsShared';
 
 // Ikon per paket. Kunci harus sama dengan kolom `id` di tabel subscription_plans.
@@ -24,12 +25,6 @@ function formatRupiah(n) {
   return `Rp ${Number(n || 0).toLocaleString('id-ID')}`;
 }
 
-function addDays(date, days) {
-  const d = new Date(date);
-  d.setDate(d.getDate() + days);
-  return d;
-}
-
 export default function SubscriptionScreen({ onBack, onNavigate }) {
   const { theme: T } = useSettings();
   const t = useT();
@@ -42,8 +37,10 @@ export default function SubscriptionScreen({ onBack, onNavigate }) {
   const [subscription, setSubscription] = useState(null);
   const [selectedPlanId, setSelectedPlanId] = useState(null);
   const [subscribing, setSubscribing] = useState(false);
-  const [canceling, setCanceling] = useState(false);
   const [startingTrial, setStartingTrial] = useState(false);
+  // Pembayaran yang sedang menunggu: { orderId, planName, url }
+  const [pendingOrder, setPendingOrder] = useState(null);
+  const [checking, setChecking] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -68,12 +65,12 @@ export default function SubscriptionScreen({ onBack, onNavigate }) {
         .maybeSingle();
       setSubscription(sub || null);
 
-      if (sub?.plan_id) {
-        setSelectedPlanId(sub.plan_id);
-      } else {
+      setSelectedPlanId((prev) => {
+        if (prev) return prev;
+        if (sub?.plan_id && list.some((p) => p.id === sub.plan_id)) return sub.plan_id;
         const recommended = list.find((p) => p.discount_label) || list[1] || list[0];
-        setSelectedPlanId(recommended?.id || null);
-      }
+        return recommended?.id || null;
+      });
     }
     setLoading(false);
   }, []);
@@ -88,6 +85,7 @@ export default function SubscriptionScreen({ onBack, onNavigate }) {
     (!subscription.expires_at || new Date(subscription.expires_at) > new Date());
 
   const isTrialSub = isPremium && subscription?.plan_id === 'trial';
+  const isLifetime = isPremium && !subscription?.expires_at && !isTrialSub;
   const activePlan = isPremium ? plans.find((p) => p.id === subscription.plan_id) : null;
 
   const en = locale === 'en-US';
@@ -98,6 +96,26 @@ export default function SubscriptionScreen({ onBack, onNavigate }) {
     active: en ? 'Premium trial' : 'Uji coba Premium',
     startedTitle: en ? '7-day trial started' : 'Uji coba 7 hari dimulai',
     startedMsg: en ? 'Enjoy all Premium features.' : 'Selamat menikmati semua fitur Premium.',
+  };
+  const pay = {
+    waitTitle: en ? 'Waiting for payment' : 'Menunggu pembayaran',
+    waitDesc: en
+      ? 'Finish the payment in your browser, then come back. Premium turns on automatically.'
+      : 'Selesaikan pembayaran di browser, lalu kembali ke sini. Premium aktif otomatis.',
+    check: en ? 'Check payment status' : 'Cek status pembayaran',
+    checking: en ? 'Checking...' : 'Memeriksa...',
+    resume: en ? 'Open payment page' : 'Buka halaman pembayaran',
+    dismiss: en ? 'Close' : 'Tutup',
+    notYet: en ? 'Payment not received yet' : 'Pembayaran belum diterima',
+    notYetMsg: en
+      ? 'If you already paid, wait a moment and check again.'
+      : 'Kalau sudah membayar, tunggu sebentar lalu cek lagi.',
+    failedTitle: en ? 'Payment failed or expired' : 'Pembayaran gagal atau kedaluwarsa',
+    failedMsg: en ? 'You can choose a plan and try again.' : 'Silakan pilih paket dan coba lagi.',
+    extendHint: en
+      ? 'Buying again extends your Premium period.'
+      : 'Membeli lagi akan memperpanjang masa Premium kamu.',
+    noAutoRenew: en ? 'Payments are one-time, no automatic renewal.' : 'Pembayaran sekali bayar, tanpa perpanjangan otomatis.',
   };
 
   async function handleStartTrial() {
@@ -116,50 +134,17 @@ export default function SubscriptionScreen({ onBack, onNavigate }) {
     const plan = plans.find((p) => p.id === selectedPlanId);
     if (!plan) return;
 
-    if (isPremium && subscription.plan_id === plan.id) {
+    if (isLifetime) {
       Alert.alert(t('sub.alreadyTitle'), t('sub.alreadyMsg'));
       return;
     }
 
     setSubscribing(true);
     try {
-      const { data: { user } } = await supabase.auth.getUser();
-      if (!user) {
-        Alert.alert(t('cal.errNoSession'), t('cal.errNoSessionMsg'));
-        return;
-      }
-
-      // CATATAN: belum ada payment gateway (Midtrans/Xendit/dsb). Transaksi langsung
-      // ditandai 'success' agar alur UI bisa diuji. Nanti ganti dengan: transaksi
-      // 'pending' -> halaman pembayaran -> webhook yang mengubah status.
-      const { error: txError } = await supabase.from('subscription_transactions').insert({
-        user_id: user.id,
-        plan_id: plan.id,
-        amount: plan.price,
-        status: 'success',
-        payment_method: 'demo',
-      });
-      if (txError) throw txError;
-
-      const startedAt = new Date();
-      const expiresAt = plan.duration_days ? addDays(startedAt, plan.duration_days) : null;
-
-      const { error: subError } = await supabase.from('user_subscriptions').upsert(
-        {
-          user_id: user.id,
-          plan_id: plan.id,
-          status: 'active',
-          started_at: startedAt.toISOString(),
-          expires_at: expiresAt ? expiresAt.toISOString() : null,
-          updated_at: new Date().toISOString(),
-        },
-        { onConflict: 'user_id' }
-      );
-      if (subError) throw subError;
-
-      Alert.alert(t('sub.successTitle'), t('sub.successMsg', { plan: plan.name }));
-      await load();
-      refreshPremium();
+      // Order dibuat di server (harga diambil dari database), lalu halaman Snap dibuka.
+      const order = await createMidtransOrder(plan.id);
+      setPendingOrder({ orderId: order.order_id, planName: plan.name, url: order.redirect_url });
+      await Linking.openURL(order.redirect_url);
     } catch (e) {
       Alert.alert(t('sub.failTitle'), e.message || String(e));
     } finally {
@@ -167,28 +152,44 @@ export default function SubscriptionScreen({ onBack, onNavigate }) {
     }
   }
 
-  function handleCancel() {
-    Alert.alert(t('sub.cancelTitle'), t('sub.cancelMsg'), [
-      { text: t('common.cancel'), style: 'cancel' },
-      {
-        text: t('sub.cancelBtn'),
-        style: 'destructive',
-        onPress: async () => {
-          setCanceling(true);
-          const { data: { user } } = await supabase.auth.getUser();
-          if (user) {
-            await supabase
-              .from('user_subscriptions')
-              .update({ status: 'canceled', updated_at: new Date().toISOString() })
-              .eq('user_id', user.id);
-          }
-          setCanceling(false);
-          load();
+  // Cek status order (beberapa kali, karena webhook bisa terlambat beberapa detik)
+  const checkPending = useCallback(
+    async (attempts = 1) => {
+      if (!pendingOrder) return;
+      setChecking(true);
+      for (let i = 0; i < attempts; i++) {
+        const status = await fetchOrderStatus(pendingOrder.orderId);
+        if (status === 'paid') {
+          const planName = pendingOrder.planName;
+          setPendingOrder(null);
+          setChecking(false);
+          await load();
           refreshPremium();
-        },
-      },
-    ]);
-  }
+          Alert.alert(t('sub.successTitle'), t('sub.successMsg', { plan: planName }));
+          return;
+        }
+        if (status === 'failed' || status === 'expired' || status === 'canceled') {
+          setPendingOrder(null);
+          setChecking(false);
+          Alert.alert(pay.failedTitle, pay.failedMsg);
+          return;
+        }
+        if (i < attempts - 1) await new Promise((r) => setTimeout(r, 2500));
+      }
+      setChecking(false);
+      if (attempts === 1) Alert.alert(pay.notYet, pay.notYetMsg);
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [pendingOrder, load, refreshPremium, t, locale]
+  );
+
+  // Saat pengguna kembali dari browser, cek otomatis
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active' && pendingOrder) checkPending(4);
+    });
+    return () => sub.remove();
+  }, [pendingOrder, checkPending]);
 
   const noPlansText =
     locale === 'en-US' ? 'No plans available yet.' : 'Belum ada paket langganan.';
@@ -227,6 +228,40 @@ export default function SubscriptionScreen({ onBack, onNavigate }) {
                     : t('sub.activeForever')}
                 </Text>
               </View>
+            </View>
+          )}
+
+          {/* PEMBAYARAN MENUNGGU */}
+          {!!pendingOrder && (
+            <View style={s.pendingCard}>
+              <Text style={s.pendingTitle}>
+                {pay.waitTitle} · {pendingOrder.planName}
+              </Text>
+              <Text style={s.pendingDesc}>{pay.waitDesc}</Text>
+              <View style={s.pendingRow}>
+                <TouchableOpacity
+                  style={[s.pendingBtn, checking && { opacity: 0.6 }]}
+                  onPress={() => checkPending(1)}
+                  disabled={checking}
+                  activeOpacity={0.85}
+                >
+                  {checking ? (
+                    <ActivityIndicator color="#fff" />
+                  ) : (
+                    <Text style={s.pendingBtnText}>{pay.check}</Text>
+                  )}
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={s.pendingBtnOutline}
+                  onPress={() => Linking.openURL(pendingOrder.url).catch(() => {})}
+                  activeOpacity={0.85}
+                >
+                  <Text style={s.pendingBtnOutlineText}>{pay.resume}</Text>
+                </TouchableOpacity>
+              </View>
+              <TouchableOpacity onPress={() => setPendingOrder(null)} activeOpacity={0.7}>
+                <Text style={s.pendingDismiss}>{pay.dismiss}</Text>
+              </TouchableOpacity>
             </View>
           )}
 
@@ -327,11 +362,10 @@ export default function SubscriptionScreen({ onBack, onNavigate }) {
             )}
           </TouchableOpacity>
 
-          {isPremium && !isTrialSub && (
-            <TouchableOpacity onPress={handleCancel} disabled={canceling} activeOpacity={0.7} style={{ marginTop: 14 }}>
-              <Text style={s.cancelLink}>{canceling ? t('common.processing') : t('sub.cancel')}</Text>
-            </TouchableOpacity>
-          )}
+          <Text style={s.hintText}>
+            {pay.noAutoRenew}
+            {isPremium && !isLifetime ? ` ${pay.extendHint}` : ''}
+          </Text>
 
           <View style={s.dividerRow}>
             <View style={s.dividerLine} />
@@ -383,6 +417,37 @@ const makeStyles = (T) => ({
   promoEyebrow: { fontSize: T.fs(13), fontWeight: '700', color: T.textSecondary },
   promoTitle: { fontSize: T.fs(19), fontWeight: '800', color: T.accent, marginTop: 2 },
   promoDesc: { fontSize: T.fs(12.5), color: T.textSecondary, marginTop: 6, lineHeight: T.fs(18) },
+
+  pendingCard: {
+    backgroundColor: T.surface,
+    borderRadius: 22,
+    borderWidth: 1.5,
+    borderColor: T.accent,
+    padding: 18,
+    marginBottom: 24,
+  },
+  pendingTitle: { fontSize: T.fs(15), fontWeight: '800', color: T.text },
+  pendingDesc: { fontSize: T.fs(12.5), color: T.textSecondary, marginTop: 4, lineHeight: T.fs(18) },
+  pendingRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 14 },
+  pendingBtn: {
+    backgroundColor: T.accent,
+    borderRadius: 999,
+    paddingVertical: 11,
+    paddingHorizontal: 16,
+    minWidth: 150,
+    alignItems: 'center',
+  },
+  pendingBtnText: { fontSize: T.fs(13), fontWeight: '700', color: '#fff' },
+  pendingBtnOutline: {
+    borderWidth: 1.5,
+    borderColor: T.accent,
+    borderRadius: 999,
+    paddingVertical: 10,
+    paddingHorizontal: 16,
+    alignItems: 'center',
+  },
+  pendingBtnOutlineText: { fontSize: T.fs(13), fontWeight: '700', color: T.accent },
+  pendingDismiss: { textAlign: 'center', fontSize: T.fs(12.5), color: T.textMuted, marginTop: 14 },
 
   trialCard: {
     flexDirection: 'row',
@@ -485,7 +550,7 @@ const makeStyles = (T) => ({
     elevation: 5,
   },
   ctaButtonText: { fontSize: T.fs(15), fontWeight: '700', color: '#fff' },
-  cancelLink: { textAlign: 'center', fontSize: T.fs(13), fontWeight: '700', color: T.danger },
+  hintText: { textAlign: 'center', fontSize: T.fs(12), color: T.textSecondary, marginTop: 12, lineHeight: T.fs(18) },
 
   dividerRow: { flexDirection: 'row', alignItems: 'center', gap: 12, marginVertical: 20 },
   dividerLine: { flex: 1, height: 1, backgroundColor: T.border },
